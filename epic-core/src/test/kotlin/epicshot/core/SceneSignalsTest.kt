@@ -36,7 +36,7 @@ class SceneSignalsTest {
     @Test fun raisedHands() {
         assertNull(PoseScorer().score(0, emptyList()))
         assertEquals(0f, PoseScorer().score(0, listOf(body()))!!)
-        assertEquals(0.6f, PoseScorer().score(0, listOf(body(leftWristY = 0.1f)))!!)
+        assertEquals(0.4f, PoseScorer().score(0, listOf(body(leftWristY = 0.1f)))!!)
         assertEquals(1f, PoseScorer().score(0, listOf(body(leftWristY = 0.1f, rightWristY = 0.1f)))!!)
         assertEquals(0f, PoseScorer().score(0, listOf(body(leftWristY = 0.1f, rightWristY = 0.1f, wristVisibility = 0.1f)))!!)
     }

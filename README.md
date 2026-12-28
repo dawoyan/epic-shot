@@ -4,19 +4,29 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.2.0:** tested in an Android 14 emulator only. Nothing has been tested with a real camera yet.
+**State of 0.3.0:** tested in an Android 14 emulator with photos of a smiling person and a cat. Nothing has been tested with a real camera yet.
 
-## What counts as epic
+## What it shoots
+
+**People and pets** (default): each of these can fire on its own. Movement of the scene never does.
 
 | Signal | High when |
 | --- | --- |
-| Motion | A large part of the picture changes |
-| Sudden change | Motion starts or stops abruptly |
-| Smile, eyes open | The best face in view smiles with open eyes |
-| Pose | Hands above the head, or a body moving fast, such as a jump |
-| Subject in view | A person, an animal or a ball is recognised |
+| Smile or laugh | Anyone smiles with open eyes, or laughs |
+| People together | Two or more people all look at the camera, or two people overlap as in a hug |
+| Jump, hands up | Both hands above the head, or a body moving fast |
+| Pet position | A pet is whole, large enough, near the middle and holding still |
 
-The score is their weighted average, 0 to 1. The last three are left out while nobody is in view. The models are from Google MediaPipe (Apache 2.0) and run on the phone. The app has no network permission.
+Only what lies in the dashed frame on **Live** counts. It stands for what the Sony sees.
+
+**Custom mix:** the weighted average of all detectors, including motion, sudden change and "subject in view". Detectors without a subject in view are left out of the average.
+
+The models are from Google MediaPipe (Apache 2.0) and run on the phone. The app has no network permission.
+
+## Place the phone
+
+1. Choose **Front** or **Back** under Phone camera. Point that camera the same way as the Sony, and hold the phone in the same orientation (sideways for landscape photos).
+2. Open **Live** and compare it with the Sony's screen. Change *Sony sees this much of the phone picture* until the dashed frame shows the same part. Do it again after zooming or changing the lens.
 
 ## Build
 
@@ -67,9 +77,12 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 - *Fire ahead by* extends a rising score into the future. It cannot make up for a delay when something happens without warning.
 - Reconnecting depends on Android noticing the camera. The upstream project has had trouble with this on some phones.
 - **Start** needs the app to be open. After that, Stop and Start also work from the notification, until you press Close.
-- Smiles and eyes need a fairly large face. With a wide phone lens, far away people will mostly count through motion and pose.
-- The pose and subject detectors follow at most two and five targets.
-- Wind in trees and moving shadows count as motion.
+- It cannot tell a child from an adult, or which way a pet looks.
+- One long smile gives one photo. The score has to fall below *Ready again below* before the next one.
+- "People together" sees two people in front of each other as close together. Hugs have not been tested with photos.
+- Views without people or animals, such as sunsets, are not recognised.
+- Small, distant faces are not found. In the test, a face of about 40 pixels in a 1280x960 picture still worked.
+- In Custom mix, wind in trees and moving shadows count as motion.
 - When the phone gets hot, the app analyses fewer frames.
 
 ## Structure

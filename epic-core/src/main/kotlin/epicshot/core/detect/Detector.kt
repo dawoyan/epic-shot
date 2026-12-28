@@ -1,7 +1,7 @@
 package epicshot.core.detect
 
 /** The kinds of evidence a detector can report. Every value is normalised to 0..1. */
-enum class Signal { MOTION, BURST, FACE, POSE, OBJECT, PET }
+enum class Signal { MOTION, BURST, FACE, POSE, OBJECT, PET, PEOPLE }
 
 /** Brightness grid of one camera frame, row by row, values 0..255. */
 class LumaFrame(val timeMs: Long, val width: Int, val height: Int, val luma: FloatArray) {

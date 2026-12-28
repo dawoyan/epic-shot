@@ -60,7 +60,7 @@ class PoseScorer(private val fullSpeed: Float = 4f) {
         if (!body.nose.visible) return 0f
         return when (body.wrists.count { it.visible && it.y < body.nose.y }) {
             0 -> 0f
-            1 -> 0.6f
+            1 -> 0.4f // Could be scratching the head
             else -> 1f
         }
     }

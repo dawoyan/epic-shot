@@ -54,8 +54,8 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
 
         Title("Detectors")
         val custom = c.mode == Mode.CUSTOM
-        if (!custom) Text("Smiles and pets: either one can fire alone. Choose Custom mix on Home to weigh all detectors.")
-        Signal.entries.filter { custom || it == Signal.FACE || it == Signal.PET }.forEach { signal ->
+        if (!custom) Text("People and pets: each of these can fire alone. Choose Custom mix on Home to weigh all detectors.")
+        Signal.entries.filter { custom || it in setOf(Signal.FACE, Signal.PEOPLE, Signal.POSE, Signal.PET) }.forEach { signal ->
             val on = signal !in c.disabled
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(signal.label(), Modifier.weight(1f))

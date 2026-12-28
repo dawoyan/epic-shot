@@ -6,6 +6,8 @@ import android.graphics.Matrix
 import android.util.Log
 import androidx.camera.core.ImageProxy
 import epicshot.core.detect.Box
+import epicshot.core.detect.GroupFace
+import epicshot.core.detect.PeopleScorer
 import epicshot.core.detect.PetScorer
 import epicshot.core.detect.PoseScorer
 import epicshot.core.detect.Signal
@@ -33,20 +35,25 @@ class SceneReader(private val context: Context) : AutoCloseable {
         if (Signal.OBJECT in wanted) found.maxOfOrNull { it.confidence }?.let { signals[Signal.OBJECT] = it }
         if (Signal.PET in wanted)
             pets.score(timeMs, found.filter { it.name in PETS }, sonyFrame)?.let { signals[Signal.PET] = it }
-        var faceCount = 0
-        if (Signal.FACE in wanted) attempt("Faces") {
-            val all = (faces ?: FaceFinder(context).also { faces = it })
-                .find(picture, timeMs, found.filter { it.name == PERSON }.map { it.box })
-            faceCount = all.size
-            // A smile outside the Sony's view would only give a photo without it.
-            faceSignal(all.filter { sonyFrame.contains(it.centerX, it.centerY) }.map { it.reading })
-        }?.let { signals[Signal.FACE] = it }
+        val people = found.filter { it.name == PERSON }.map { it.box }
+        val allFaces = if (Signal.FACE in wanted || Signal.PEOPLE in wanted) attempt("Faces") {
+            (faces ?: FaceFinder(context).also { faces = it }).find(picture, timeMs, people)
+        }.orEmpty() else emptyList()
+        // A smile outside the Sony's view would only give a photo without it.
+        val sonyFaces = allFaces.filter { sonyFrame.contains(it.centerX, it.centerY) }
+        if (Signal.FACE in wanted) faceSignal(sonyFaces.map { it.reading })?.let { signals[Signal.FACE] = it }
+        if (Signal.PEOPLE in wanted)
+            PeopleScorer.score(people, sonyFaces.map { GroupFace(it.facing, it.reading.eyesOpen) }, sonyFrame)
+                ?.let { signals[Signal.PEOPLE] = it }
         if (Signal.POSE in wanted) attempt("Pose") {
-            poses.score(timeMs, (bodies ?: BodyFinder(context).also { bodies = it }).find(picture, timeMs))
+            val aspect = picture.width.toFloat() / picture.height
+            val inView = (bodies ?: BodyFinder(context).also { bodies = it }).find(picture, timeMs)
+                .filter { sonyFrame.contains(it.centerX / aspect, it.centerY) }
+            poses.score(timeMs, inView)
         }?.let { signals[Signal.POSE] = it }
 
         val names = found.groupingBy { it.name }.eachCount().toMutableMap()
-        if (faceCount > 0) names["face"] = faceCount
+        if (allFaces.isNotEmpty()) names["face"] = allFaces.size
         return Reading(signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name })
     }
 
@@ -70,7 +77,7 @@ class SceneReader(private val context: Context) : AutoCloseable {
 
     private companion object {
         // Faces too: people are the hint where to look for small faces.
-        val NEED_OBJECTS = setOf(Signal.OBJECT, Signal.PET, Signal.FACE)
+        val NEED_OBJECTS = setOf(Signal.OBJECT, Signal.PET, Signal.FACE, Signal.PEOPLE)
     }
 }
 
@@ -120,7 +127,7 @@ class SceneAnalyzer(context: Context) : AutoCloseable {
 
     private companion object {
         const val MAX_AGE_MS = 700L
-        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET)
+        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE)
     }
 }
 

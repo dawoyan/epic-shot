@@ -19,14 +19,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 enum class Mode {
-    /** A smile or a well placed pet fires on its own. Motion never does. */
-    SMILES_AND_PETS,
+    /** A smile, a people moment or a well placed pet fires on its own. Movement of the scene never does. */
+    PEOPLE_AND_PETS,
     /** The weighted average of everything that is switched on. */
     CUSTOM,
 }
 
 data class EpicConfig(
-    val mode: Mode = Mode.SMILES_AND_PETS,
+    val mode: Mode = Mode.PEOPLE_AND_PETS,
     val frontCamera: Boolean = true,
     /** How much of the phone's picture the Sony sees, as a share of its width and height. */
     val sonyView: Float = 0.7f,
@@ -40,20 +40,20 @@ data class EpicConfig(
     /** The signals that take part in the score. */
     val activeSignals: Set<Signal>
         get() = when (mode) {
-            Mode.SMILES_AND_PETS -> setOf(Signal.FACE, Signal.PET)
+            Mode.PEOPLE_AND_PETS -> setOf(Signal.FACE, Signal.PEOPLE, Signal.POSE, Signal.PET)
             Mode.CUSTOM -> weights.filterValues { it > 0f }.keys
         } - disabled
 
     val scorer: Scorer
         get() = when (mode) {
-            Mode.SMILES_AND_PETS -> BestOfScorer(activeSignals)
+            Mode.PEOPLE_AND_PETS -> BestOfScorer(activeSignals)
             Mode.CUSTOM -> EpicScorer(weights.filterKeys { it in activeSignals })
         }
 
     companion object {
         val DEFAULT_WEIGHTS = mapOf(
             Signal.MOTION to 0.5f, Signal.BURST to 0.3f, Signal.FACE to 0.4f, Signal.POSE to 0.4f, Signal.OBJECT to 0.1f,
-            Signal.PET to 0.4f,
+            Signal.PET to 0.4f, Signal.PEOPLE to 0.4f,
         )
     }
 }

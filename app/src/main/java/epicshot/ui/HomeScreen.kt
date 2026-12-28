@@ -102,10 +102,10 @@ fun HomeScreen(
         }
 
         Choice(
-            "Shoot when", c.mode == Mode.SMILES_AND_PETS, "Smiles and pets", "Custom mix",
-            if (c.mode == Mode.SMILES_AND_PETS) "Anyone smiles or laughs, or a pet is whole, centred and holding still"
+            "Shoot when", c.mode == Mode.PEOPLE_AND_PETS, "People and pets", "Custom mix",
+            if (c.mode == Mode.PEOPLE_AND_PETS) "Anyone smiles, laughs, jumps or raises both hands, a group looks at the camera, people are close together, or a pet is whole, centred and still"
             else "The weighted score from Settings is high enough",
-        ) { first -> session.scope.launch { session.settings.save(c.copy(mode = if (first) Mode.SMILES_AND_PETS else Mode.CUSTOM)) } }
+        ) { first -> session.scope.launch { session.settings.save(c.copy(mode = if (first) Mode.PEOPLE_AND_PETS else Mode.CUSTOM)) } }
         Choice(
             "Phone camera", c.frontCamera, "Front", "Back",
             if (running && state.frontCamera != null && state.frontCamera != c.frontCamera) "Not available on this phone, using the other one"

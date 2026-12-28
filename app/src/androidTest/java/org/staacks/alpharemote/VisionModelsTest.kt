@@ -25,7 +25,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class VisionModelsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val all = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET)
+    private val all = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE)
     private val frame = Box.centered(0.9f)
 
     /** A 1280x960 picture, as from the camera, with the photo drawn [height] pixels high at the given centre. */
@@ -65,6 +65,14 @@ class VisionModelsTest {
             assertTrue(r.read(picture, 100, all, Box.centered(0.4f)).signals[Signal.FACE] == null)
             assertTrue(r.read(picture, 200, all, Box.centered(1f)).signals[Signal.FACE] != null)
         }
+    }
+
+    @Test fun twoPeopleLookingAtTheCamera() {
+        val picture = scene("person.jpg", 500, x = 400)
+        Canvas(picture).drawBitmap(scene("person.jpg", 500, x = 880), Rect(640, 0, 1280, 960), Rect(640, 0, 1280, 960), null)
+        val group = read(picture).signals[Signal.PEOPLE] ?: 0f
+        assertTrue("$group", group > 0.7f)
+        assertEquals(null, read(scene("person.jpg", 500)).signals[Signal.PEOPLE])
     }
 
     @Test fun petPosition() {

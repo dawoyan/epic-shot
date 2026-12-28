@@ -15,6 +15,7 @@ import epicshot.core.detect.BodyPoint
 import epicshot.core.detect.Box
 import epicshot.core.detect.FaceReading
 import epicshot.core.detect.SeenObject
+import kotlin.math.abs
 import kotlin.math.max
 
 // The MediaPipe models. Each is used from a single thread, with an upright picture and rising times.
@@ -49,14 +50,14 @@ class ObjectFinder(context: Context) : AutoCloseable {
     override fun close() = task.close()
 }
 
-data class SeenFace(val reading: FaceReading, val centerX: Float, val centerY: Float)
+data class SeenFace(val reading: FaceReading, val facing: Float, val centerX: Float, val centerY: Float)
 
 /**
  * Reads smiles and eyes. The model only finds faces that fill a good part of its picture, so
  * people whose face was not found are looked at again in an enlarged cut-out of their upper body.
  */
 class FaceFinder(private val context: Context) : AutoCloseable {
-    private val whole = create(RunningMode.VIDEO, 3)
+    private val whole = create(RunningMode.VIDEO, 5)
     private val cutOutTask = lazy { create(RunningMode.IMAGE, 1) }
 
     private fun create(mode: RunningMode, faces: Int) = FaceLandmarker.createFromOptions(
@@ -102,6 +103,14 @@ class FaceFinder(private val context: Context) : AutoCloseable {
         return Bitmap.createBitmap(picture, x, y, w, h)
     }
 
+    /** Where the tip of the nose lies between the cheeks: the middle when the face looks at the camera. */
+    private fun facing(points: List<NormalizedLandmark>): Float {
+        val left = points[234].x()
+        val width = points[454].x() - left
+        if (abs(width) < 1e-4f) return 0f
+        return (1f - (abs((points[1].x() - left) / width - 0.5f) - 0.08f) / 0.22f).coerceIn(0f, 1f)
+    }
+
     private fun FaceLandmarkerResult.toFaces(area: Box): List<SeenFace> {
         val shapes = faceBlendshapes().orElse(emptyList())
         return faceLandmarks().zip(shapes).map { (points, shape) ->
@@ -109,6 +118,7 @@ class FaceFinder(private val context: Context) : AutoCloseable {
             fun both(name: String) = ((value["${name}Left"] ?: 0f) + (value["${name}Right"] ?: 0f)) / 2
             SeenFace(
                 FaceReading(smile = both("mouthSmile"), eyesOpen = 1 - both("eyeBlink"), mouthOpen = value["jawOpen"] ?: 0f),
+                facing(points),
                 area.left + points.map { it.x() }.average().toFloat() * area.width,
                 area.top + points.map { it.y() }.average().toFloat() * area.height,
             )
@@ -122,7 +132,7 @@ class FaceFinder(private val context: Context) : AutoCloseable {
 
     private companion object {
         val FULL = Box(0f, 0f, 1f, 1f)
-        const val MAX_CUT_OUTS = 2
+        const val MAX_CUT_OUTS = 3
         const val MIN_CUT_OUT = 32
     }
 }
