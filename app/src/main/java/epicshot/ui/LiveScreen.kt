@@ -71,11 +71,12 @@ fun LiveScreen(session: EpicSession, modifier: Modifier) {
         }
         ScoreGraph(samples, c.trigger.highThreshold, c.trigger.lowThreshold)
         c.activeWeights.forEach { (signal, _) ->
-            val value = last?.signals?.get(signal) ?: 0f
+            val present = last?.signals?.get(signal)
+            val value = present ?: 0f
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(signal.label(), Modifier.width(130.dp))
                 LinearProgressIndicator({ value }, Modifier.weight(1f))
-                Text("%.2f".format(value), Modifier.padding(start = 8.dp))
+                Text(if (present == null) "none" else "%.2f".format(value), Modifier.padding(start = 8.dp).width(40.dp))
             }
         }
     }
@@ -123,4 +124,7 @@ private fun ScoreGraph(samples: List<Sample>, high: Float, low: Float) {
 fun Signal.label() = when (this) {
     Signal.MOTION -> "Motion"
     Signal.BURST -> "Sudden change"
+    Signal.FACE -> "Smile, eyes open"
+    Signal.POSE -> "Pose"
+    Signal.OBJECT -> "Subject in view"
 }

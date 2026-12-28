@@ -62,6 +62,10 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
                 save(c.copy(weights = c.weights + (signal to it)))
             }
         }
+        Text(
+            "Subject in view means a person, an animal or a ball. Smile, pose and subject are left out of the score while nobody is in view.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Setting("Frames per second", c.fps.toFloat(), 2f..20f, 1f, { "${it.toInt()}" }) { save(c.copy(fps = it.toInt())) }
 
         Title("Sony camera")

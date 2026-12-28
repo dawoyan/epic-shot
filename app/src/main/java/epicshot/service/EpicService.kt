@@ -14,6 +14,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -36,6 +38,7 @@ import epicshot.core.trigger.TriggerPolicy
 import epicshot.core.trigger.analysisFps
 import epicshot.settings.EpicConfig
 import epicshot.ui.EpicActivity
+import epicshot.vision.SceneAnalyzer
 import epicshot.vision.toLumaFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -63,6 +66,8 @@ class EpicService : LifecycleService() {
 
     private var provider: ProcessCameraProvider? = null
     private var preview: Preview? = null
+    private var analysis: ImageAnalysis? = null
+    private var sceneAnalyzer: SceneAnalyzer? = null
     private var runJob: Job? = null
 
     @Volatile private var pipeline: Pipeline? = null
@@ -136,7 +141,9 @@ class EpicService : LifecycleService() {
             launch {
                 session.config.filterNotNull().collect { config ->
                     // The motion history stays valid when a setting changes, so the detector is kept.
-                    pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector())
+                    val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService).also { sceneAnalyzer = it }
+                    scene.enabled = config.activeWeights.filterValues { it > 0f }.keys
+                    pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector(), scene)
                 }
             }
             launch {
@@ -158,9 +165,13 @@ class EpicService : LifecycleService() {
     private fun stop() {
         runJob?.cancel()
         runJob = null
+        orientationListener.disable()
         provider?.unbindAll()
         preview = null
+        analysis = null
         pipeline = null
+        sceneAnalyzer?.close()
+        sceneAnalyzer = null
         if (wakeLock.isHeld) wakeLock.release()
         session.state.update { if (it.run == RunState.RUNNING) it.copy(run = RunState.STOPPED) else it }
     }
@@ -186,18 +197,20 @@ class EpicService : LifecycleService() {
             val cameraProvider = provider ?: ProcessCameraProvider.awaitInstance(this).also { provider = it }
             cameraProvider.unbindAll()
             lastFrameMs = SystemClock.elapsedRealtime()
-            val analysis = ImageAnalysis.Builder()
+            val newAnalysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(
                     ResolutionSelector.Builder().setResolutionStrategy(
                         ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
                     ).build()
                 ).build()
-            analysis.setAnalyzer(analysisExecutor, ::analyze)
+            newAnalysis.setAnalyzer(analysisExecutor, ::analyze)
             val newPreview = Preview.Builder().build()
             newPreview.surfaceProvider = session.previewSurface.value
-            cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, analysis)
+            cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, newAnalysis)
             preview = newPreview
+            analysis = newAnalysis
+            orientationListener.enable()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -228,7 +241,9 @@ class EpicService : LifecycleService() {
         val current = pipeline ?: return@use
         if (!throttle.accept(now, session.state.value.fps.coerceAtLeast(1))) return@use
 
-        val signals = current.motion.analyze(image.toLumaFrame(now))
+        // The models are slower than the motion detector and run beside it on the newest frame.
+        current.scene.offer(image, now)
+        val signals = current.motion.analyze(image.toLumaFrame(now)) + current.scene.latest(now)
         val score = current.scorer.score(signals)
         val decision = current.policy.onScore(now, score.total)
         session.addSample(Sample(now, signals, score, decision))
@@ -246,7 +261,22 @@ class EpicService : LifecycleService() {
         }
     }
 
-    private class Pipeline(val config: EpicConfig, val motion: MotionDetector) {
+    /** Turns the picture with the phone, so faces are upright even when the screen is off or locked to portrait. */
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                analysis?.targetRotation = when (orientation) {
+                    in 45 until 135 -> Surface.ROTATION_270
+                    in 135 until 225 -> Surface.ROTATION_180
+                    in 225 until 315 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+            }
+        }
+    }
+
+    private class Pipeline(val config: EpicConfig, val motion: MotionDetector, val scene: SceneAnalyzer) {
         val scorer = EpicScorer(config.activeWeights)
         val policy = TriggerPolicy(config.trigger)
     }

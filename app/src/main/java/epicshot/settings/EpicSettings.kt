@@ -25,7 +25,9 @@ data class EpicConfig(
     val activeWeights: Map<Signal, Float> get() = weights.filterKeys { it !in disabled }
 
     companion object {
-        val DEFAULT_WEIGHTS = mapOf(Signal.MOTION to 0.6f, Signal.BURST to 0.4f)
+        val DEFAULT_WEIGHTS = mapOf(
+            Signal.MOTION to 0.5f, Signal.BURST to 0.3f, Signal.FACE to 0.4f, Signal.POSE to 0.4f, Signal.OBJECT to 0.1f,
+        )
     }
 }
 

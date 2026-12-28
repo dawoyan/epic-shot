@@ -15,8 +15,9 @@ android {
         applicationId = "com.dawoyan.epicshot"
         minSdk = 31
         targetSdk = 37
-        versionCode = 100 //0.1.0, based on alpharemote 1.5
-        versionName = "0.1.0"
+        versionCode = 200 //0.2.0, based on alpharemote 1.5
+        versionName = "0.2.0"
+        ndk { abiFilters += "arm64-v8a" }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -36,6 +37,10 @@ android {
         dataBinding = true
         buildConfig = true
         compose = true
+    }
+
+    androidResources {
+        noCompress += "task"
     }
 
     dependenciesInfo {
@@ -61,6 +66,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    implementation(libs.mediapipe.vision)
 
     implementation(libs.androidx.core)
     implementation(libs.androidx.appcompat)

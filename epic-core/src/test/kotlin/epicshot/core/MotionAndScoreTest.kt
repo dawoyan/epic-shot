@@ -55,15 +55,23 @@ class MotionAndScoreTest {
     @Test fun scoreIsWeightedAndNormalised() {
         val scorer = EpicScorer(mapOf(Signal.MOTION to 3f, Signal.BURST to 1f))
         assertEquals(1f, scorer.score(mapOf(Signal.MOTION to 1f, Signal.BURST to 1f)).total, 1e-5f)
-        val s = scorer.score(mapOf(Signal.MOTION to 0.5f))
+        val s = scorer.score(mapOf(Signal.MOTION to 0.5f, Signal.BURST to 0f))
         assertEquals(0.375f, s.total, 1e-5f)
         assertEquals(s.total, s.parts.values.sum(), 1e-5f)
-        assertEquals(0.75f, scorer.score(mapOf(Signal.MOTION to 9f, Signal.BURST to Float.NaN)).total, 1e-5f)
+        assertEquals(0.75f, scorer.score(mapOf(Signal.MOTION to 9f, Signal.BURST to -1f)).total, 1e-5f)
+    }
+
+    @Test fun missingSignalsAreLeftOut() {
+        val scorer = EpicScorer(mapOf(Signal.MOTION to 1f, Signal.FACE to 1f))
+        assertEquals(0.8f, scorer.score(mapOf(Signal.MOTION to 0.8f)).total, 1e-5f)
+        assertEquals(0.4f, scorer.score(mapOf(Signal.MOTION to 0.8f, Signal.FACE to 0f)).total, 1e-5f)
+        assertEquals(0.8f, scorer.score(mapOf(Signal.MOTION to 0.8f, Signal.FACE to Float.NaN)).total, 1e-5f)
+        assertEquals(0f, scorer.score(emptyMap()).total)
     }
 
     @Test fun zeroWeightsGiveZero() {
         assertEquals(0f, EpicScorer(mapOf(Signal.MOTION to 0f)).score(mapOf(Signal.MOTION to 1f)).total)
         val onlyBurst = EpicScorer(mapOf(Signal.MOTION to 0f, Signal.BURST to 1f))
-        assertEquals(setOf(Signal.BURST), onlyBurst.score(mapOf(Signal.MOTION to 1f)).parts.keys)
+        assertEquals(setOf(Signal.BURST), onlyBurst.score(mapOf(Signal.MOTION to 1f, Signal.BURST to 0f)).parts.keys)
     }
 }

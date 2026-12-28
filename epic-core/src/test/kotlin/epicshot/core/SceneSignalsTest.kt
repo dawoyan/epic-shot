@@ -1,0 +1,54 @@
+package epicshot.core
+
+import epicshot.core.detect.Body
+import epicshot.core.detect.BodyPoint
+import epicshot.core.detect.FaceReading
+import epicshot.core.detect.PoseScorer
+import epicshot.core.detect.faceSignal
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SceneSignalsTest {
+    /** A standing person, 0.2 from shoulder to hip. */
+    private fun body(dx: Float = 0f, dy: Float = 0f, leftWristY: Float = 0.5f, rightWristY: Float = 0.5f, wristVisibility: Float = 1f): Body {
+        fun p(x: Float, y: Float, v: Float = 1f) = BodyPoint(x + dx, y + dy, v)
+        return Body(
+            nose = p(0.5f, 0.2f),
+            shoulders = listOf(p(0.45f, 0.3f), p(0.55f, 0.3f)),
+            hips = listOf(p(0.45f, 0.5f), p(0.55f, 0.5f)),
+            wrists = listOf(p(0.4f, leftWristY, wristVisibility), p(0.6f, rightWristY, wristVisibility)),
+            ankles = listOf(p(0.45f, 0.9f), p(0.55f, 0.9f)),
+        )
+    }
+
+    @Test fun faceNeedsSmileAndOpenEyes() {
+        assertNull(faceSignal(emptyList()))
+        assertEquals(0.05f, faceSignal(listOf(FaceReading(1f, 0.05f)))!!, 1e-5f)
+        assertEquals(0.81f, faceSignal(listOf(FaceReading(0.1f, 1f), FaceReading(0.9f, 0.9f)))!!, 1e-5f)
+    }
+
+    @Test fun raisedHands() {
+        assertNull(PoseScorer().score(0, emptyList()))
+        assertEquals(0f, PoseScorer().score(0, listOf(body()))!!)
+        assertEquals(0.6f, PoseScorer().score(0, listOf(body(leftWristY = 0.1f)))!!)
+        assertEquals(1f, PoseScorer().score(0, listOf(body(leftWristY = 0.1f, rightWristY = 0.1f)))!!)
+        assertEquals(0f, PoseScorer().score(0, listOf(body(leftWristY = 0.1f, rightWristY = 0.1f, wristVisibility = 0.1f)))!!)
+    }
+
+    @Test fun fastBodyScoresHigherThanSlowOne() {
+        fun moving(perFrame: Float) = PoseScorer().run { score(0, listOf(body())); score(100, listOf(body(dy = -perFrame)))!! }
+        assertEquals(0f, moving(0f))
+        assertTrue(moving(0.01f) < 0.2f)
+        assertTrue(moving(0.08f) > 0.9f)
+    }
+
+    @Test fun anotherPersonIsNotMotion() {
+        val scorer = PoseScorer()
+        scorer.score(0, listOf(body()))
+        assertEquals(0f, scorer.score(100, listOf(body(dx = 0.8f)))!!)
+        // After a gap there is nothing to compare with.
+        assertEquals(0f, scorer.score(5000, listOf(body(dx = 0.7f)))!!)
+    }
+}

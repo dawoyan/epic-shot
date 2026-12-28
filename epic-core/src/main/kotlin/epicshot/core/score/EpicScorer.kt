@@ -6,18 +6,18 @@ import epicshot.core.detect.Signal
 data class Score(val total: Float, val parts: Map<Signal, Float>)
 
 /**
- * Weighted average of the enabled signals. An enabled signal that is missing counts as 0, so
- * the total only reaches 1 when every enabled signal is at its maximum.
+ * Weighted average of the enabled signals that are present. A signal is missing when its subject is
+ * not in view, such as a smile without a face. It is then left out instead of counting as 0,
+ * otherwise a scene without faces could never reach a high score.
  */
 class EpicScorer(private val weights: Map<Signal, Float>) {
     private val active = weights.filterValues { it > 0f }
-    private val weightSum = active.values.sum()
 
     fun score(signals: Map<Signal, Float>): Score {
-        if (weightSum <= 0f) return Score(0f, emptyMap())
-        val parts = active.mapValues { (signal, weight) ->
-            val value = signals[signal]?.takeUnless { it.isNaN() } ?: 0f
-            value.coerceIn(0f, 1f) * weight / weightSum
+        val present = active.filterKeys { signals[it]?.isNaN() == false }
+        val weightSum = present.values.sum()
+        val parts = present.mapValues { (signal, weight) ->
+            signals.getValue(signal).coerceIn(0f, 1f) * weight / weightSum
         }
         return Score(parts.values.sum().coerceIn(0f, 1f), parts)
     }

@@ -4,13 +4,26 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.1.0:** motion and sudden-change detection. Face, pose and object detectors are not in yet. It has been tested in an emulator only. Nothing has been tested with a real camera.
+**State of 0.2.0:** tested in an Android 14 emulator only. Nothing has been tested with a real camera yet.
+
+## What counts as epic
+
+| Signal | High when |
+| --- | --- |
+| Motion | A large part of the picture changes |
+| Sudden change | Motion starts or stops abruptly |
+| Smile, eyes open | The best face in view smiles with open eyes |
+| Pose | Hands above the head, or a body moving fast, such as a jump |
+| Subject in view | A person, an animal or a ball is recognised |
+
+The score is their weighted average, 0 to 1. The last three are left out while nobody is in view. The models are from Google MediaPipe (Apache 2.0) and run on the phone. The app has no network permission.
 
 ## Build
 
 Needs JDK 17 and the Android SDK (platform 37). Runs on Android 12 or newer.
 
     ./gradlew :epic-core:test        # scoring and trigger logic
+    ./gradlew :app:connectedDebugAndroidTest   # loads the models on a device
     ./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 
 ## Pair the α7 III
@@ -54,11 +67,13 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 - *Fire ahead by* extends a rising score into the future. It cannot make up for a delay when something happens without warning.
 - Reconnecting depends on Android noticing the camera. The upstream project has had trouble with this on some phones.
 - **Start** needs the app to be open. After that, Stop and Start also work from the notification, until you press Close.
+- Smiles and eyes need a fairly large face. With a wide phone lens, far away people will mostly count through motion and pose.
+- The pose and subject detectors follow at most two and five targets.
 - Wind in trees and moving shadows count as motion.
 - When the phone gets hot, the app analyses fewer frames.
 
 ## Structure
 
-- `epic-core`: plain Kotlin, no Android. Detector interface, motion detector, scorer, trigger policy, fire sequence, fake camera, tests.
+- `epic-core`: plain Kotlin, no Android. Detector interface, motion detector, face and pose rules, scorer, trigger policy, fire sequence, fake camera, tests.
 - `app/…/epicshot`: camera analysis, foreground service, settings, screens, and the adapter to α-Remote (`remote/AlphaRemotePort.kt`).
 - `app/…/org/staacks/alpharemote`: α-Remote. Changes are marked "Epic Shot".
