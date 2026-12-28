@@ -3,12 +3,19 @@ package epicshot.core.detect
 import kotlin.math.hypot
 import kotlin.math.max
 
-/** Smile and eyes, each 0..1, averaged over left and right. */
-data class FaceReading(val smile: Float, val eyesOpen: Float)
+/** Smile, eyes and mouth, each 0..1, averaged over left and right. */
+data class FaceReading(val smile: Float, val eyesOpen: Float, val mouthOpen: Float = 0f)
 
-/** The best face counts, because one closed pair of eyes in a group should not hide a great smile. */
+/**
+ * The best face counts, because one closed pair of eyes in a group should not hide a great smile.
+ * Closed eyes spoil a smile, but not a laugh: a smile with an open mouth counts in full.
+ */
 fun faceSignal(faces: List<FaceReading>): Float? =
-    faces.maxOfOrNull { it.smile.coerceIn(0f, 1f) * it.eyesOpen.coerceIn(0f, 1f) }
+    faces.maxOfOrNull {
+        val eyes = it.eyesOpen / 0.5f
+        val laugh = it.mouthOpen / 0.3f
+        it.smile.coerceIn(0f, 1f) * maxOf(eyes, laugh).coerceIn(0f, 1f)
+    }
 
 /** A body point in units of the picture height, y pointing down. */
 data class BodyPoint(val x: Float, val y: Float, val visibility: Float) {

@@ -20,6 +20,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -28,11 +29,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import epicshot.core.detect.Box
 import epicshot.core.detect.MotionDetector
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
 import epicshot.core.remote.RemoteStatus
-import epicshot.core.score.EpicScorer
 import epicshot.core.trigger.FrameThrottle
 import epicshot.core.trigger.TriggerPolicy
 import epicshot.core.trigger.analysisFps
@@ -142,7 +143,8 @@ class EpicService : LifecycleService() {
                 session.config.filterNotNull().collect { config ->
                     // The motion history stays valid when a setting changes, so the detector is kept.
                     val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService).also { sceneAnalyzer = it }
-                    scene.enabled = config.activeWeights.filterValues { it > 0f }.keys
+                    scene.enabled = config.activeSignals
+                    scene.sonyFrame = Box.centered(config.sonyView)
                     pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector(), scene)
                 }
             }
@@ -157,8 +159,8 @@ class EpicService : LifecycleService() {
                     session.state.update { it.copy(triggers = 0, misses = 0, focusFailures = 0) }
                 }
             }
-            bindCamera()
-            watchCamera()
+            launch { watchCamera() }
+            session.config.filterNotNull().map { it.frontCamera }.distinctUntilChanged().collect { bindCamera() }
         }
     }
 
@@ -201,13 +203,23 @@ class EpicService : LifecycleService() {
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(
                     ResolutionSelector.Builder().setResolutionStrategy(
-                        ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                        ResolutionStrategy(ANALYSIS_SIZE, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
                     ).build()
                 ).build()
             newAnalysis.setAnalyzer(analysisExecutor, ::analyze)
-            val newPreview = Preview.Builder().build()
+            val newPreview = Preview.Builder().setResolutionSelector(
+                ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
+            ).build()
             newPreview.surfaceProvider = session.previewSurface.value
-            cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, newAnalysis)
+            val wantFront = session.config.value?.frontCamera != false
+            val selector = if (wantFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+            val useFront = if (cameraProvider.hasCamera(selector)) wantFront else !wantFront
+            cameraProvider.bindToLifecycle(
+                this,
+                if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA,
+                newPreview, newAnalysis,
+            )
+            session.state.update { it.copy(frontCamera = useFront) }
             preview = newPreview
             analysis = newAnalysis
             orientationListener.enable()
@@ -246,7 +258,7 @@ class EpicService : LifecycleService() {
         val signals = current.motion.analyze(image.toLumaFrame(now)) + current.scene.latest(now)
         val score = current.scorer.score(signals)
         val decision = current.policy.onScore(now, score.total)
-        session.addSample(Sample(now, signals, score, decision))
+        session.addSample(Sample(now, signals, score, decision, current.scene.seen))
 
         if (decision.fire) {
             val dryRun = current.config.dryRun
@@ -277,7 +289,7 @@ class EpicService : LifecycleService() {
     }
 
     private class Pipeline(val config: EpicConfig, val motion: MotionDetector, val scene: SceneAnalyzer) {
-        val scorer = EpicScorer(config.activeWeights)
+        val scorer = config.scorer
         val policy = TriggerPolicy(config.trigger)
     }
 
@@ -323,6 +335,8 @@ class EpicService : LifecycleService() {
         private const val TAG = "epicshot"
         private const val CHANNEL = "epicshot"
         private const val NOTIFICATION_ID = 4711
+        /** Larger than motion needs, so that a face a few metres away still has enough detail. */
+        private val ANALYSIS_SIZE = Size(1280, 960)
         private const val STALL_MS = 6000L
         private const val LOW_BATTERY_PERCENT = 15
         const val ACTION_START = "epicshot.START"

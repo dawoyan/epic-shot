@@ -5,73 +5,122 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import epicshot.core.detect.Box
+import epicshot.core.detect.PetScorer
+import epicshot.core.detect.PoseScorer
 import epicshot.core.detect.Signal
-import java.util.concurrent.ConcurrentHashMap
+import epicshot.core.detect.faceSignal
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Runs the enabled models on their own thread. Frames that arrive while it is busy are skipped. */
-class SceneAnalyzer(private val context: Context) : AutoCloseable {
+/** Turns upright pictures into signals. Used from a single thread. */
+class SceneReader(private val context: Context) : AutoCloseable {
+    class Reading(val signals: Map<Signal, Float>, val seen: String)
+
+    private var objects: ObjectFinder? = null
+    private var faces: FaceFinder? = null
+    private var bodies: BodyFinder? = null
+    private val pets = PetScorer()
+    private val poses = PoseScorer()
+    private val broken = mutableSetOf<String>()
+
+    fun read(picture: Bitmap, timeMs: Long, wanted: Set<Signal>, sonyFrame: Box): Reading {
+        val signals = mutableMapOf<Signal, Float>()
+        val found = if (wanted.any { it in NEED_OBJECTS }) attempt("Objects") {
+            (objects ?: ObjectFinder(context).also { objects = it }).find(picture, timeMs)
+        }.orEmpty() else emptyList()
+
+        if (Signal.OBJECT in wanted) found.maxOfOrNull { it.confidence }?.let { signals[Signal.OBJECT] = it }
+        if (Signal.PET in wanted)
+            pets.score(timeMs, found.filter { it.name in PETS }, sonyFrame)?.let { signals[Signal.PET] = it }
+        var faceCount = 0
+        if (Signal.FACE in wanted) attempt("Faces") {
+            val all = (faces ?: FaceFinder(context).also { faces = it })
+                .find(picture, timeMs, found.filter { it.name == PERSON }.map { it.box })
+            faceCount = all.size
+            // A smile outside the Sony's view would only give a photo without it.
+            faceSignal(all.filter { sonyFrame.contains(it.centerX, it.centerY) }.map { it.reading })
+        }?.let { signals[Signal.FACE] = it }
+        if (Signal.POSE in wanted) attempt("Pose") {
+            poses.score(timeMs, (bodies ?: BodyFinder(context).also { bodies = it }).find(picture, timeMs))
+        }?.let { signals[Signal.POSE] = it }
+
+        val names = found.groupingBy { it.name }.eachCount().toMutableMap()
+        if (faceCount > 0) names["face"] = faceCount
+        return Reading(signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name })
+    }
+
+    /** One failing model must not stop the others or the motion trigger. */
+    private fun <T> attempt(name: String, block: () -> T?): T? {
+        if (name in broken) return null
+        return try {
+            block()
+        } catch (e: RuntimeException) {
+            Log.e("epicshot", "$name switched off", e)
+            broken += name
+            null
+        }
+    }
+
+    override fun close() {
+        objects?.close()
+        faces?.close()
+        bodies?.close()
+    }
+
+    private companion object {
+        // Faces too: people are the hint where to look for small faces.
+        val NEED_OBJECTS = setOf(Signal.OBJECT, Signal.PET, Signal.FACE)
+    }
+}
+
+/** Runs the models on their own thread. Frames that arrive while it is busy are skipped. */
+class SceneAnalyzer(context: Context) : AutoCloseable {
     @Volatile var enabled: Set<Signal> = emptySet()
+    @Volatile var sonyFrame: Box = Box.centered(1f)
 
     private val executor = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
-    private val results = ConcurrentHashMap<Signal, Pair<Long, Float>>()
+    private val reader = SceneReader(context)
 
-    // Only touched on the executor
-    private val models = mutableMapOf<Signal, VisionModel>()
-    private val broken = mutableSetOf<Signal>()
+    private class Result(val timeMs: Long, val reading: SceneReader.Reading)
+    @Volatile private var result: Result? = null
+
+    /** What the models recognised last, for the live screen. */
+    val seen: String get() = result?.reading?.seen.orEmpty()
 
     /** Call from the analysis thread. The image may be closed as soon as this returns. */
     fun offer(image: ImageProxy, timeMs: Long) {
-        val wanted = enabled.filter { it in MODEL_SIGNALS }
-        if (wanted.isEmpty() || !busy.compareAndSet(false, true)) return
+        val wanted = enabled
+        if (wanted.none { it in MODEL_SIGNALS } || !busy.compareAndSet(false, true)) return
         try {
             val picture = image.toBitmap()
             val degrees = image.imageInfo.rotationDegrees
             executor.execute {
                 try {
-                    analyze(picture.upright(degrees), timeMs, wanted)
+                    result = Result(timeMs, reader.read(picture.upright(degrees), timeMs, wanted, sonyFrame))
                 } finally {
                     busy.set(false)
                 }
             }
         } catch (e: RuntimeException) { // Closed meanwhile, or the picture could not be converted
-            Log.w(TAG, "Frame skipped", e)
+            Log.w("epicshot", "Frame skipped", e)
             busy.set(false)
         }
     }
 
     /** Results that are recent enough. A subject that is not in view has no entry. */
     fun latest(nowMs: Long): Map<Signal, Float> =
-        results.filter { (signal, result) -> signal in enabled && nowMs - result.first <= MAX_AGE_MS }.mapValues { it.value.second }
-
-    private fun analyze(picture: Bitmap, timeMs: Long, wanted: List<Signal>) {
-        (models.keys - wanted.toSet()).forEach { models.remove(it)?.close(); results.remove(it) }
-        for (signal in wanted) {
-            if (signal in broken) continue
-            try {
-                val model = models[signal] ?: createVisionModel(context, signal)?.also { models[signal] = it } ?: continue
-                val value = model.analyze(picture, timeMs)
-                if (value == null) results.remove(signal) else results[signal] = timeMs to value
-            } catch (e: RuntimeException) {
-                // One failing model must not stop the others or the motion trigger.
-                Log.e(TAG, "$signal switched off", e)
-                broken += signal
-                results.remove(signal)
-            }
-        }
-    }
+        result?.takeIf { nowMs - it.timeMs <= MAX_AGE_MS }?.reading?.signals?.filterKeys { it in enabled }.orEmpty()
 
     override fun close() {
-        executor.execute { models.values.forEach { it.close() }; models.clear() }
+        executor.execute { reader.close() }
         executor.shutdown()
     }
 
     private companion object {
-        const val TAG = "epicshot"
         const val MAX_AGE_MS = 700L
-        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT)
+        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET)
     }
 }
 

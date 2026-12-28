@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -29,7 +30,22 @@ import epicshot.core.remote.RemoteStatus
 import epicshot.service.EpicSession
 import epicshot.service.RunState
 import epicshot.service.label
+import epicshot.settings.Mode
 import kotlinx.coroutines.launch
+
+@Composable
+private fun Choice(title: String, firstChosen: Boolean, first: String, second: String, hint: String, onChoose: (Boolean) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(firstChosen, { onChoose(true) }, { Text(first) })
+                FilterChip(!firstChosen, { onChoose(false) }, { Text(second) })
+            }
+            Text(hint, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
 
 @Composable
 fun HomeScreen(
@@ -84,6 +100,17 @@ fun HomeScreen(
                 Switch(c.dryRun, { on -> session.scope.launch { session.settings.save(c.copy(dryRun = on)) } })
             }
         }
+
+        Choice(
+            "Shoot when", c.mode == Mode.SMILES_AND_PETS, "Smiles and pets", "Custom mix",
+            if (c.mode == Mode.SMILES_AND_PETS) "Anyone smiles or laughs, or a pet is whole, centred and holding still"
+            else "The weighted score from Settings is high enough",
+        ) { first -> session.scope.launch { session.settings.save(c.copy(mode = if (first) Mode.SMILES_AND_PETS else Mode.CUSTOM)) } }
+        Choice(
+            "Phone camera", c.frontCamera, "Front", "Back",
+            if (running && state.frontCamera != null && state.frontCamera != c.frontCamera) "Not available on this phone, using the other one"
+            else "Point it the same way as the Sony",
+        ) { front -> session.scope.launch { session.settings.save(c.copy(frontCamera = front)) } }
 
         Button(
             if (running) onStop else onStart,

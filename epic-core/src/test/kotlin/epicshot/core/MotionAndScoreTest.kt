@@ -3,6 +3,7 @@ package epicshot.core
 import epicshot.core.detect.LumaFrame
 import epicshot.core.detect.MotionDetector
 import epicshot.core.detect.Signal
+import epicshot.core.score.BestOfScorer
 import epicshot.core.score.EpicScorer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -67,6 +68,13 @@ class MotionAndScoreTest {
         assertEquals(0.4f, scorer.score(mapOf(Signal.MOTION to 0.8f, Signal.FACE to 0f)).total, 1e-5f)
         assertEquals(0.8f, scorer.score(mapOf(Signal.MOTION to 0.8f, Signal.FACE to Float.NaN)).total, 1e-5f)
         assertEquals(0f, scorer.score(emptyMap()).total)
+    }
+
+    @Test fun bestOfIgnoresMotionAndNeedsOnlyOne() {
+        val scorer = BestOfScorer(setOf(Signal.FACE, Signal.PET))
+        assertEquals(0f, scorer.score(mapOf(Signal.MOTION to 1f, Signal.BURST to 1f)).total)
+        assertEquals(0.9f, scorer.score(mapOf(Signal.MOTION to 1f, Signal.FACE to 0.1f, Signal.PET to 0.9f)).total)
+        assertEquals(mapOf(Signal.FACE to 0.8f), scorer.score(mapOf(Signal.FACE to 0.8f)).parts)
     }
 
     @Test fun zeroWeightsGiveZero() {

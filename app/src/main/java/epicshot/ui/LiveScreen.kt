@@ -1,8 +1,10 @@
 package epicshot.ui
 
+import android.content.res.Configuration
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -22,9 +24,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -54,7 +59,11 @@ fun LiveScreen(session: EpicSession, modifier: Modifier) {
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CameraPreview(session)
+        CameraPreview(session, c.sonyView)
+        Text(
+            "Dashed frame: what the Sony sees. Match it in Settings. " + if (state.frontCamera == false) "Back camera." else "Front camera.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         val last = samples.lastOrNull()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("%.2f".format(last?.decision?.projected ?: 0f), style = MaterialTheme.typography.displaySmall)
@@ -70,7 +79,8 @@ fun LiveScreen(session: EpicSession, modifier: Modifier) {
             )
         }
         ScoreGraph(samples, c.trigger.highThreshold, c.trigger.lowThreshold)
-        c.activeWeights.forEach { (signal, _) ->
+        Text("Sees: " + (last?.seen?.ifEmpty { null } ?: "nobody"))
+        c.activeSignals.forEach { signal ->
             val present = last?.signals?.get(signal)
             val value = present ?: 0f
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -83,7 +93,7 @@ fun LiveScreen(session: EpicSession, modifier: Modifier) {
 }
 
 @Composable
-private fun CameraPreview(session: EpicSession) {
+private fun CameraPreview(session: EpicSession, sonyView: Float) {
     val context = LocalContext.current
     val view = remember {
         PreviewView(context).apply {
@@ -97,7 +107,19 @@ private fun CameraPreview(session: EpicSession) {
         session.previewSurface.value = provider
         onStopOrDispose { session.previewSurface.compareAndSet(provider, null) }
     }
-    AndroidView({ view }, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
+        AndroidView({ view }, Modifier.fillMaxSize())
+        Canvas(Modifier.fillMaxSize()) {
+            // The 4:3 picture stands upright inside this box while the phone does.
+            val picture = if (portrait) Size(size.height * 3 / 4, size.height) else size
+            val frame = picture * sonyView
+            drawRect(
+                Color.White, Offset((size.width - frame.width) / 2, (size.height - frame.height) / 2), frame,
+                style = Stroke(4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 12f))),
+            )
+        }
+    }
 }
 
 /** The last 30 seconds: smoothed score, both thresholds, and a vertical line per trigger. */
@@ -124,7 +146,8 @@ private fun ScoreGraph(samples: List<Sample>, high: Float, low: Float) {
 fun Signal.label() = when (this) {
     Signal.MOTION -> "Motion"
     Signal.BURST -> "Sudden change"
-    Signal.FACE -> "Smile, eyes open"
+    Signal.FACE -> "Smile or laugh"
     Signal.POSE -> "Pose"
     Signal.OBJECT -> "Subject in view"
+    Signal.PET -> "Pet position"
 }

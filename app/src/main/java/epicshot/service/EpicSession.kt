@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
-data class Sample(val timeMs: Long, val signals: Map<Signal, Float>, val score: Score, val decision: Decision)
+data class Sample(val timeMs: Long, val signals: Map<Signal, Float>, val score: Score, val decision: Decision, val seen: String)
 
 enum class RunState { OFF, STOPPED, RUNNING }
 
@@ -36,6 +36,8 @@ data class SessionState(
     val thermalStatus: Int = 0,
     val batteryLow: Boolean = false,
     val cameraProblem: String? = null,
+    /** Which phone camera is open, as it can differ from the wanted one. */
+    val frontCamera: Boolean? = null,
     val focusFailures: Int = 0,
 )
 

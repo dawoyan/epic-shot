@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import epicshot.core.detect.Signal
 import epicshot.service.EpicSession
 import epicshot.settings.EpicConfig
+import epicshot.settings.Mode
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -52,23 +53,32 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
         }
 
         Title("Detectors")
-        Signal.entries.forEach { signal ->
+        val custom = c.mode == Mode.CUSTOM
+        if (!custom) Text("Smiles and pets: either one can fire alone. Choose Custom mix on Home to weigh all detectors.")
+        Signal.entries.filter { custom || it == Signal.FACE || it == Signal.PET }.forEach { signal ->
             val on = signal !in c.disabled
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(signal.label(), Modifier.weight(1f))
                 Switch(on, { save(c.copy(disabled = if (it) c.disabled - signal else c.disabled + signal)) })
             }
-            if (on) Setting("Weight", c.weights[signal] ?: 0f, 0f..1f, 0.05f, { "%.2f".format(it) }) {
+            if (on && custom) Setting("Weight", c.weights[signal] ?: 0f, 0f..1f, 0.05f, { "%.2f".format(it) }) {
                 save(c.copy(weights = c.weights + (signal to it)))
             }
         }
-        Text(
+        if (custom) Text(
             "Subject in view means a person, an animal or a ball. Smile, pose and subject are left out of the score while nobody is in view.",
             style = MaterialTheme.typography.bodySmall,
         )
         Setting("Frames per second", c.fps.toFloat(), 2f..20f, 1f, { "${it.toInt()}" }) { save(c.copy(fps = it.toInt())) }
 
         Title("Sony camera")
+        Setting("Sony sees this much of the phone picture", c.sonyView, 0.2f..1f, 0.05f, { "${(it * 100).roundToInt()} %" }) {
+            save(c.copy(sonyView = it))
+        }
+        Text(
+            "Compare Live with the Sony's screen and adjust until the dashed frame shows the same part. Smiles and pets outside it do not count.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Setting("Give up without focus after", c.fire.focusTimeoutMs / 1000f, 0.5f..6f, 0.5f, { "%.1f s".format(it) }) {
             save(c.copy(fire = c.fire.copy(focusTimeoutMs = (it * 1000).toLong())))
         }
@@ -79,7 +89,7 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
             "Raise the hold time if the camera focuses but takes no photo. In burst mode a longer hold takes more photos.",
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedButton({ save(EpicConfig(dryRun = c.dryRun)) }, Modifier.padding(top = 16.dp)) { Text("Restore defaults") }
+        OutlinedButton({ save(EpicConfig(dryRun = c.dryRun, mode = c.mode, frontCamera = c.frontCamera, sonyView = c.sonyView)) }, Modifier.padding(top = 16.dp)) { Text("Restore defaults") }
     }
 }
 

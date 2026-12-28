@@ -7,58 +7,127 @@ import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import epicshot.core.detect.Body
 import epicshot.core.detect.BodyPoint
+import epicshot.core.detect.Box
 import epicshot.core.detect.FaceReading
-import epicshot.core.detect.PoseScorer
-import epicshot.core.detect.Signal
-import epicshot.core.detect.faceSignal
+import epicshot.core.detect.SeenObject
+import kotlin.math.max
 
-/** One MediaPipe model. Used from a single thread, with an upright picture and rising times. */
-interface VisionModel : AutoCloseable {
-    val signal: Signal
-    /** Null when the subject is not in view. */
-    fun analyze(picture: Bitmap, timeMs: Long): Float?
-}
-
-fun createVisionModel(context: Context, signal: Signal): VisionModel? = when (signal) {
-    Signal.FACE -> FaceModel(context)
-    Signal.POSE -> PoseModel(context)
-    Signal.OBJECT -> ObjectModel(context)
-    Signal.MOTION, Signal.BURST -> null
-}
+// The MediaPipe models. Each is used from a single thread, with an upright picture and rising times.
 
 private fun model(file: String) = BaseOptions.builder().setModelAssetPath("models/$file").build()
 
-private class FaceModel(context: Context) : VisionModel {
-    override val signal = Signal.FACE
-    private val task = FaceLandmarker.createFromOptions(
+val PETS = setOf("bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe")
+const val PERSON = "person"
+
+/** Finds people, animals and balls. */
+class ObjectFinder(context: Context) : AutoCloseable {
+    private val task = ObjectDetector.createFromOptions(
         context,
-        FaceLandmarker.FaceLandmarkerOptions.builder()
-            .setBaseOptions(model("face_landmarker.task"))
+        ObjectDetector.ObjectDetectorOptions.builder()
+            .setBaseOptions(model("efficientdet_lite0.tflite"))
             .setRunningMode(RunningMode.VIDEO)
-            .setNumFaces(3)
-            .setOutputFaceBlendshapes(true)
+            .setMaxResults(8)
+            .setScoreThreshold(0.4f)
+            .setCategoryAllowlist((PETS + PERSON + "sports ball" + "frisbee").toList())
             .build(),
     )
 
-    override fun analyze(picture: Bitmap, timeMs: Long): Float? {
-        val faces = task.detectForVideo(BitmapImageBuilder(picture).build(), timeMs).faceBlendshapes().orElse(emptyList())
-        return faceSignal(faces.map { shapes ->
-            val value = shapes.associate { it.categoryName() to it.score() }
-            fun both(name: String) = ((value["${name}Left"] ?: 0f) + (value["${name}Right"] ?: 0f)) / 2
-            FaceReading(smile = both("mouthSmile"), eyesOpen = 1 - both("eyeBlink"))
-        })
-    }
+    fun find(picture: Bitmap, timeMs: Long): List<SeenObject> =
+        task.detectForVideo(BitmapImageBuilder(picture).build(), timeMs).detections().mapNotNull { found ->
+            val category = found.categories().maxByOrNull { it.score() } ?: return@mapNotNull null
+            val b = found.boundingBox()
+            val w = picture.width.toFloat()
+            val h = picture.height.toFloat()
+            SeenObject(category.categoryName(), category.score(), Box(b.left / w, b.top / h, b.right / w, b.bottom / h))
+        }
 
     override fun close() = task.close()
 }
 
-private class PoseModel(context: Context) : VisionModel {
-    override val signal = Signal.POSE
-    private val scorer = PoseScorer()
+data class SeenFace(val reading: FaceReading, val centerX: Float, val centerY: Float)
+
+/**
+ * Reads smiles and eyes. The model only finds faces that fill a good part of its picture, so
+ * people whose face was not found are looked at again in an enlarged cut-out of their upper body.
+ */
+class FaceFinder(private val context: Context) : AutoCloseable {
+    private val whole = create(RunningMode.VIDEO, 3)
+    private val cutOutTask = lazy { create(RunningMode.IMAGE, 1) }
+
+    private fun create(mode: RunningMode, faces: Int) = FaceLandmarker.createFromOptions(
+        context,
+        FaceLandmarker.FaceLandmarkerOptions.builder()
+            .setBaseOptions(model("face_landmarker.task"))
+            .setRunningMode(mode)
+            .setNumFaces(faces)
+            .setOutputFaceBlendshapes(true)
+            .build(),
+    )
+
+    fun find(picture: Bitmap, timeMs: Long, people: List<Box>): List<SeenFace> {
+        val faces = whole.detectForVideo(BitmapImageBuilder(picture).build(), timeMs).toFaces(FULL)
+        val missed = people.filter { p -> faces.none { p.contains(it.centerX, it.centerY) } }
+            .sortedByDescending { it.area }.take(MAX_CUT_OUTS)
+        return faces + missed.flatMap { person ->
+            val area = headArea(person, picture)
+            val cut = cutOut(picture, area) ?: return@flatMap emptyList()
+            cutOutTask.value.detect(BitmapImageBuilder(cut).build()).toFaces(area)
+        }
+    }
+
+    /** A square, in pixels, around the top of the person. A close person fills it with head and shoulders. */
+    private fun headArea(person: Box, picture: Bitmap): Box {
+        val w = person.width * picture.width
+        val h = person.height * picture.height
+        val side = max(minOf(w * 1.1f, h * 0.6f), w * 0.6f)
+        val cx = person.centerX * picture.width
+        val top = person.top * picture.height - side * 0.1f
+        return Box(
+            (cx - side / 2) / picture.width, top / picture.height,
+            (cx + side / 2) / picture.width, (top + side) / picture.height,
+        ).intersection(FULL)
+    }
+
+    private fun cutOut(picture: Bitmap, area: Box): Bitmap? {
+        val x = (area.left * picture.width).toInt()
+        val y = (area.top * picture.height).toInt()
+        val w = minOf((area.width * picture.width).toInt(), picture.width - x)
+        val h = minOf((area.height * picture.height).toInt(), picture.height - y)
+        if (w < MIN_CUT_OUT || h < MIN_CUT_OUT) return null
+        return Bitmap.createBitmap(picture, x, y, w, h)
+    }
+
+    private fun FaceLandmarkerResult.toFaces(area: Box): List<SeenFace> {
+        val shapes = faceBlendshapes().orElse(emptyList())
+        return faceLandmarks().zip(shapes).map { (points, shape) ->
+            val value = shape.associate { it.categoryName() to it.score() }
+            fun both(name: String) = ((value["${name}Left"] ?: 0f) + (value["${name}Right"] ?: 0f)) / 2
+            SeenFace(
+                FaceReading(smile = both("mouthSmile"), eyesOpen = 1 - both("eyeBlink"), mouthOpen = value["jawOpen"] ?: 0f),
+                area.left + points.map { it.x() }.average().toFloat() * area.width,
+                area.top + points.map { it.y() }.average().toFloat() * area.height,
+            )
+        }
+    }
+
+    override fun close() {
+        whole.close()
+        if (cutOutTask.isInitialized()) cutOutTask.value.close()
+    }
+
+    private companion object {
+        val FULL = Box(0f, 0f, 1f, 1f)
+        const val MAX_CUT_OUTS = 2
+        const val MIN_CUT_OUT = 32
+    }
+}
+
+class BodyFinder(context: Context) : AutoCloseable {
     private val task = PoseLandmarker.createFromOptions(
         context,
         PoseLandmarker.PoseLandmarkerOptions.builder()
@@ -68,9 +137,9 @@ private class PoseModel(context: Context) : VisionModel {
             .build(),
     )
 
-    override fun analyze(picture: Bitmap, timeMs: Long): Float? {
+    fun find(picture: Bitmap, timeMs: Long): List<Body> {
         val aspect = picture.width.toFloat() / picture.height
-        val bodies = task.detectForVideo(BitmapImageBuilder(picture).build(), timeMs).landmarks().map { points ->
+        return task.detectForVideo(BitmapImageBuilder(picture).build(), timeMs).landmarks().map { points ->
             fun point(i: Int) = points[i].toBodyPoint(aspect)
             // Indices of the 33 MediaPipe pose landmarks
             Body(
@@ -81,34 +150,9 @@ private class PoseModel(context: Context) : VisionModel {
                 ankles = listOf(point(27), point(28)),
             )
         }
-        return scorer.score(timeMs, bodies)
     }
 
     private fun NormalizedLandmark.toBodyPoint(aspect: Float) = BodyPoint(x() * aspect, y(), visibility().orElse(0f))
 
     override fun close() = task.close()
-}
-
-private class ObjectModel(context: Context) : VisionModel {
-    override val signal = Signal.OBJECT
-    private val task = ObjectDetector.createFromOptions(
-        context,
-        ObjectDetector.ObjectDetectorOptions.builder()
-            .setBaseOptions(model("efficientdet_lite0.tflite"))
-            .setRunningMode(RunningMode.VIDEO)
-            .setMaxResults(5)
-            .setScoreThreshold(0.4f)
-            .setCategoryAllowlist(SUBJECTS)
-            .build(),
-    )
-
-    override fun analyze(picture: Bitmap, timeMs: Long): Float? =
-        task.detectForVideo(BitmapImageBuilder(picture).build(), timeMs).detections()
-            .flatMap { it.categories() }.maxOfOrNull { it.score() }
-
-    override fun close() = task.close()
-
-    private companion object {
-        val SUBJECTS = listOf("person", "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "sports ball", "frisbee")
-    }
 }

@@ -25,8 +25,12 @@ class SceneSignalsTest {
 
     @Test fun faceNeedsSmileAndOpenEyes() {
         assertNull(faceSignal(emptyList()))
-        assertEquals(0.05f, faceSignal(listOf(FaceReading(1f, 0.05f)))!!, 1e-5f)
-        assertEquals(0.81f, faceSignal(listOf(FaceReading(0.1f, 1f), FaceReading(0.9f, 0.9f)))!!, 1e-5f)
+        assertEquals(0.1f, faceSignal(listOf(FaceReading(1f, 0.05f)))!!, 1e-5f)
+        assertEquals(1f, faceSignal(listOf(FaceReading(1f, 0.55f)))!!, 1e-5f)
+        // Laughing with closed eyes, and an open mouth without a smile
+        assertEquals(0.9f, faceSignal(listOf(FaceReading(0.9f, 0.1f, mouthOpen = 0.4f)))!!, 1e-5f)
+        assertEquals(0f, faceSignal(listOf(FaceReading(0f, 1f, mouthOpen = 1f)))!!, 1e-5f)
+        assertEquals(0.9f, faceSignal(listOf(FaceReading(0.1f, 1f), FaceReading(0.9f, 0.9f)))!!, 1e-5f)
     }
 
     @Test fun raisedHands() {
