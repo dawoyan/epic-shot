@@ -36,11 +36,14 @@ import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
 import epicshot.core.remote.RemoteStatus
+import epicshot.core.trigger.Decision
 import epicshot.core.trigger.FrameThrottle
 import epicshot.core.trigger.TriggerPolicy
+import epicshot.core.trigger.TriggerState
 import epicshot.core.trigger.analysisFps
 import epicshot.gemma.GemmaJudge
 import epicshot.settings.EpicConfig
+import epicshot.settings.Mode
 import epicshot.ui.EpicActivity
 import epicshot.vision.SceneAnalyzer
 import epicshot.vision.SceneReader
@@ -279,20 +282,26 @@ class EpicService : LifecycleService() {
         val signals = current.motion.analyze(image.toLumaFrame(now)) + current.scene.latest(now) +
             (judge.signal(now)?.takeIf { Signal.GEMMA in current.config.activeSignals }?.let { mapOf(Signal.GEMMA to it) }.orEmpty())
         val score = current.scorer.score(signals)
-        val decision = current.policy.onScore(now, score.total)
+        // While the models lag behind there is no news. Taking that for "nobody smiles" would end the moment.
+        val lagging = current.config.mode == Mode.PEOPLE_AND_PETS && !current.scene.isFresh(now)
+        val decision =
+            if (lagging) (session.samples.value.lastOrNull()?.decision ?: Decision(0f, 0f, false, TriggerState.WARMUP)).copy(fire = false)
+            else current.policy.onScore(now, score.total)
         val reading = current.scene.reading
         session.addSample(
             Sample(now, signals, score, decision, reading?.seen.orEmpty(), reading?.facesOutside ?: 0), reading?.faces.orEmpty(),
         )
 
         if (decision.fire) {
+            judge.ignoreUntil(now + current.config.trigger.cooldownMs)
             val dryRun = current.config.dryRun
             session.scope.launch {
                 if (dryRun) {
                     session.log.add(TriggerRecord(System.currentTimeMillis(), decision.projected, score.parts, Outcome.WOULD_TRIGGER))
                     session.state.update { it.copy(triggers = it.triggers + 1) }
                 } else {
-                    session.fire(decision.projected, score.parts)
+                    val outcome = session.fire(decision.projected, score.parts)
+                    if (outcome == Outcome.NO_FOCUS) current.policy.missed()
                 }
             }
         }

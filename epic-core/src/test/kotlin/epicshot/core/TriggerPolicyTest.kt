@@ -11,13 +11,37 @@ import org.junit.Test
 
 class TriggerPolicyTest {
     private val config = TriggerConfig(
-        highThreshold = 0.6f, lowThreshold = 0.3f, cooldownMs = 3000, smoothingMs = 200, leadMs = 0, warmupMs = 0, repeatMs = 0,
+        highThreshold = 0.6f, lowThreshold = 0.3f, cooldownMs = 3000, smoothingMs = 200, leadMs = 0, warmupMs = 0, repeatMs = 0, rearmMs = 0,
     )
 
     /** Feeds a score curve at 10 fps and returns the times it fired. */
     private fun fires(config: TriggerConfig, untilMs: Long, score: (Long) -> Float): List<Long> {
         val policy = TriggerPolicy(config)
         return (0L..untilMs step 100).filter { policy.onScore(it, score(it)).fire }
+    }
+
+    @Test fun lostFaceDoesNotRepeatTheSameSmile() {
+        // As in the first log from a real phone: a steady smile that the model loses for a moment every few seconds.
+        val smile = { t: Long -> if (t % 4000 < 700) 0f else 1f }
+        assertEquals(5, fires(config.copy(rearmMs = 0), 19_000, smile).size)
+        assertEquals(1, fires(config.copy(rearmMs = 1500), 19_000, smile).size)
+    }
+
+    @Test fun aNewSmileFiresAgain() =
+        assertEquals(2, fires(config.copy(rearmMs = 1500), 12_000) { if (it in 1000..3000 || it >= 8000) 1f else 0f }.size)
+
+    @Test fun nothingFiresAfterTheMomentIsOver() {
+        // The smoothed score is still high when the pause ends, but the smile is gone.
+        val policy = TriggerPolicy(config.copy(smoothingMs = 1000, cooldownMs = 500, repeatMs = 500))
+        val fired = (0L..2000L step 100).filter { policy.onScore(it, if (it < 500) 1f else 0f).fire }
+        assertEquals(listOf(0L), fired)
+    }
+
+    @Test fun aMissedShotIsTriedOnceMore() {
+        val policy = TriggerPolicy(config.copy(rearmMs = 1500))
+        var fired = 0
+        for (t in 0L..20_000L step 100) if (policy.onScore(t, 1f).fire) { fired++; policy.missed() }
+        assertEquals(2, fired)
     }
 
     @Test fun quietSceneNeverFires() = assertEquals(emptyList<Long>(), fires(config, 20_000) { 0.2f })

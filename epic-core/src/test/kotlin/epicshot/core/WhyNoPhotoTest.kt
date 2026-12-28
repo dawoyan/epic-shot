@@ -6,6 +6,7 @@ import epicshot.core.remote.RemoteStatus
 import epicshot.core.status.Fix
 import epicshot.core.status.blockers
 import epicshot.core.status.momentText
+import epicshot.core.trigger.Amount
 import epicshot.core.trigger.Decision
 import epicshot.core.trigger.TriggerConfig
 import epicshot.core.trigger.TriggerPolicy
@@ -44,6 +45,7 @@ class WhyNoPhotoTest {
         fun fires(repeatMs: Long) = TriggerPolicy(TriggerConfig(repeatMs = repeatMs)).run { (0L..20_000L step 100).count { onScore(it, 0.9f).fire } }
         assertEquals(1, fires(0))
         assertEquals(3, fires(8000))
+        assertEquals(1, Amount.FEWER.trigger.let { c -> TriggerPolicy(c).run { (0L..60_000L step 100).count { onScore(it, 1f).fire } } })
     }
 
     @Test fun funnyFaces() {

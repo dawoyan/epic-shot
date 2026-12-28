@@ -136,6 +136,8 @@ class SceneAnalyzer(
         }
     }
 
+    fun isFresh(nowMs: Long) = result?.let { nowMs - it.timeMs <= MAX_AGE_MS } == true
+
     /** Results that are recent enough. A subject that is not in view has no entry. */
     fun latest(nowMs: Long): Map<Signal, Float> =
         result?.takeIf { nowMs - it.timeMs <= MAX_AGE_MS }?.reading?.signals?.filterKeys { it in enabled }.orEmpty()

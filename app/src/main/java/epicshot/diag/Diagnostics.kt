@@ -51,11 +51,11 @@ object Diagnostics {
                 context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 8)
                     .joinToString("\n") { "${Instant.ofEpochMilli(it.timestamp)} ${it.processName} reason ${it.reason} status ${it.status} ${it.description}" }
             }
-            section("Events") { session.events.last(1500).joinToString("\n") }
             section("Android log of this app") {
-                val process = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "500").redirectErrorStream(true).start()
+                val process = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "200", "epicshot:V", "alpharemote:V", "AndroidRuntime:E", "*:S").redirectErrorStream(true).start()
                 process.inputStream.bufferedReader().use { it.readText() }
             }
+            section("Events") { session.events.last(1500).joinToString("\n") }
         }
         text.replace(ADDRESS, "xx:xx:xx:xx:xx:xx")
     }

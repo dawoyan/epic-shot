@@ -45,7 +45,7 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
         Setting("Pause between shots", t.cooldownMs / 1000f, 0.5f..30f, 0.5f, { "%.1f s".format(it) }) {
             save(c.copy(trigger = t.copy(cooldownMs = (it * 1000).toLong())))
         }
-        Setting("Another photo while the moment lasts", t.repeatMs / 1000f, 0f..30f, 1f, { if (it == 0f) "never" else "after ${it.toInt()} s" }) {
+        Setting("Another photo while the moment lasts", t.repeatMs / 1000f, 0f..60f, 1f, { if (it == 0f) "never" else "after ${it.toInt()} s" }) {
             save(c.copy(trigger = t.copy(repeatMs = (it * 1000).toLong())))
         }
         Setting("Smoothing", t.smoothingMs.toFloat(), 0f..1000f, 50f, { "${it.toInt()} ms" }) {

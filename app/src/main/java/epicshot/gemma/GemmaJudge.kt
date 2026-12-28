@@ -65,6 +65,8 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
     @Volatile private var busy = false
     @Volatile private var nextAskMs = 0L
     @Volatile private var verdict: Verdict? = null
+    @Volatile private var ignoreUntilMs = 0L
+    @Volatile private var askedMs = 0L
     private var restarts = 0
 
     private val replies = Messenger(Handler(Looper.getMainLooper()) { onReply(it.data); true })
@@ -150,15 +152,22 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
         val yes = text.uppercase(Locale.ROOT).startsWith("YES")
         log("Gemma: ${text.take(40)} in $took ms")
         // After a very slow answer the moment is over.
-        verdict = Verdict(now, yes && took <= MAX_ANSWER_MS)
+        verdict = if (askedMs < ignoreUntilMs) null else Verdict(now, yes && took <= MAX_ANSWER_MS)
         nextAskMs = now + if (yes) PAUSE_AFTER_YES_MS else PAUSE_MS
         state.value = GemmaState.Ready(backend, text.take(40), took)
     }
 
+    /** A photo was just triggered. Answers about pictures from before [timeMs] would shoot the same moment again. */
+    fun ignoreUntil(timeMs: Long) {
+        ignoreUntilMs = timeMs
+        verdict = null
+    }
+
     /** From the model thread. Takes the picture only when Gemma is free. */
     fun offer(picture: Bitmap, sonyFrame: Box) {
-        if (busy || service == null || state.value !is GemmaState.Ready || SystemClock.elapsedRealtime() < nextAskMs) return
+        if (busy || service == null || state.value !is GemmaState.Ready || SystemClock.elapsedRealtime() < maxOf(nextAskMs, ignoreUntilMs)) return
         busy = true
+        askedMs = SystemClock.elapsedRealtime()
         val x = (sonyFrame.left * picture.width).toInt()
         val y = (sonyFrame.top * picture.height).toInt()
         val w = (sonyFrame.width * picture.width).toInt().coerceIn(1, picture.width - x)

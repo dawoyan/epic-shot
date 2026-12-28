@@ -123,7 +123,7 @@ class FaceFinder(private val context: Context) : AutoCloseable {
                 facing,
                 area.left + points.map { it.x() }.average().toFloat() * area.width,
                 area.top + points.map { it.y() }.average().toFloat() * area.height,
-                value.entries.filter { it.key != "_neutral" && it.value >= 0.15f }.sortedByDescending { it.value }.take(8)
+                value.entries.filter { it.key != "_neutral" && !it.key.startsWith("eyeLook") && !it.key.startsWith("browDown") && it.value >= 0.15f }.sortedByDescending { it.value }.take(5)
                     .joinToString(" ") { "${it.key}=%.2f".format(java.util.Locale.ROOT, it.value) },
             )
         }

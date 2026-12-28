@@ -68,6 +68,8 @@ class EpicSettings(context: Context) {
 
     val config: Flow<EpicConfig> = store.data.map { p ->
         val d = EpicConfig()
+        // Until 0.4.0 the limit was often lowered because Dry run hid that smiles were found. Start again from Normal.
+        val tuned = p[TRIGGER_VERSION] == 2L
         EpicConfig(
             mode = Mode.entries.firstOrNull { it.name == p[MODE] } ?: d.mode,
             frontCamera = p[FRONT_CAMERA] ?: d.frontCamera,
@@ -75,12 +77,12 @@ class EpicSettings(context: Context) {
             dryRun = p[DRY_RUN] ?: d.dryRun,
             fps = p[FPS]?.toInt() ?: d.fps,
             trigger = d.trigger.copy(
-                highThreshold = p[HIGH] ?: d.trigger.highThreshold,
-                lowThreshold = p[LOW] ?: d.trigger.lowThreshold,
-                cooldownMs = p[COOLDOWN] ?: d.trigger.cooldownMs,
+                highThreshold = p[HIGH]?.takeIf { tuned } ?: d.trigger.highThreshold,
+                lowThreshold = p[LOW]?.takeIf { tuned } ?: d.trigger.lowThreshold,
+                cooldownMs = p[COOLDOWN]?.takeIf { tuned } ?: d.trigger.cooldownMs,
                 smoothingMs = p[SMOOTHING] ?: d.trigger.smoothingMs,
                 leadMs = p[LEAD] ?: d.trigger.leadMs,
-                repeatMs = p[REPEAT] ?: d.trigger.repeatMs,
+                repeatMs = p[REPEAT]?.takeIf { tuned } ?: d.trigger.repeatMs,
             ),
             fire = d.fire.copy(
                 focusTimeoutMs = p[FOCUS_TIMEOUT] ?: d.fire.focusTimeoutMs,
@@ -98,6 +100,7 @@ class EpicSettings(context: Context) {
             p[SONY_VIEW] = c.sonyView
             p[DRY_RUN] = c.dryRun
             p[FPS] = c.fps.toLong()
+            p[TRIGGER_VERSION] = 2L
             p[HIGH] = c.trigger.highThreshold
             p[LOW] = c.trigger.lowThreshold
             p[COOLDOWN] = c.trigger.cooldownMs
@@ -122,6 +125,7 @@ class EpicSettings(context: Context) {
         val SONY_VIEW = floatPreferencesKey("sony_view")
         val DRY_RUN = booleanPreferencesKey("dry_run")
         val FPS = longPreferencesKey("fps")
+        val TRIGGER_VERSION = longPreferencesKey("trigger_version")
         val HIGH = floatPreferencesKey("high")
         val LOW = floatPreferencesKey("low")
         val COOLDOWN = longPreferencesKey("cooldown_ms")

@@ -4,7 +4,7 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.4.0:** tested in an Android 14 emulator with photos of a smiling person and a cat. Pairing and Test shot work with a real α7 III. Automatic shots with the real camera are not confirmed yet.
+**State of 0.4.1:** tested in an Android 14 emulator with photos of a smiling person and a cat. Pairing and Test shot work with a real α7 III. So do automatic shots. In the first real session 19 of 25 triggers gave a photo, the other 6 got no focus.
 
 ## What it shoots
 
@@ -34,6 +34,10 @@ The fast detectors never wait for Gemma, because a smile is over before it answe
 ## Why no photo?
 
 The card at the top of **Home** and **Live** says what prevents photos and what the detectors are waiting for. **Send diagnostics** on Home and Log shares a text file with settings, scores, connection history and errors. It has no pictures, and Bluetooth addresses are masked.
+
+## How many photos
+
+**Fewer**, **Normal** or **More** on Home sets how clear a moment must be and how long to wait between photos. A moment only ends when its score stays low for 1.5 seconds, so a face that is lost for an instant does not start a new one. If the Sony finds no focus, the app tries once more while the moment lasts.
 
 ## Place the phone
 
@@ -90,7 +94,7 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 - Reconnecting depends on Android noticing the camera. The upstream project has had trouble with this on some phones.
 - **Start** needs the app to be open. After that, Stop and Start also work from the notification, until you press Close.
 - It cannot tell a child from an adult, or which way a pet looks.
-- A moment that lasts gives another photo every 8 seconds (*Another photo while the moment lasts*).
+- A moment that lasts gives another photo after 20 seconds in Normal (*Another photo while the moment lasts*).
 - Gemma was only tested on an emulator's processor, where an answer took 8 to 9 seconds. Its speed on a phone's graphics chip is not known yet.
 - "People together" sees two people in front of each other as close together. Hugs have not been tested with photos.
 - Views without people or animals, such as sunsets, are not recognised.

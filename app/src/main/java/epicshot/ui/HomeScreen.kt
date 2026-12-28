@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import epicshot.core.detect.Signal
 import epicshot.core.remote.RemoteStatus
 import epicshot.core.status.Fix
+import epicshot.core.trigger.Amount
 import epicshot.gemma.GemmaState
 import epicshot.service.EpicSession
 import epicshot.service.RunState
@@ -139,6 +140,30 @@ fun HomeScreen(
             if (c.mode == Mode.PEOPLE_AND_PETS) "Anyone smiles, laughs, makes a funny face, jumps or raises both hands, a group looks at the camera, people are close together, or a pet is whole, centred and still"
             else "The weighted score from Settings is high enough",
         ) { first -> session.scope.launch { session.settings.save(c.copy(mode = if (first) Mode.PEOPLE_AND_PETS else Mode.CUSTOM)) } }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val chosen = Amount.entries.firstOrNull {
+                    it.trigger == c.trigger.copy(smoothingMs = it.trigger.smoothingMs, leadMs = it.trigger.leadMs)
+                }
+                fun seconds(ms: Long) = "${ms / 1000} s"
+                Text("How many photos", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Amount.entries.forEach { amount ->
+                        FilterChip(chosen == amount, {
+                            val t = amount.trigger.copy(smoothingMs = c.trigger.smoothingMs, leadMs = c.trigger.leadMs)
+                            session.scope.launch { session.settings.save(c.copy(trigger = t)) }
+                        }, { Text(amount.name.lowercase().replaceFirstChar(Char::uppercase)) })
+                    }
+                }
+                Text(
+                    (if (chosen == null) "Your own values from Settings. " else "") +
+                        "At least ${seconds(c.trigger.cooldownMs)} between photos. " +
+                        if (c.trigger.repeatMs == 0L) "One photo per moment."
+                        else "A moment that lasts gives another one after ${seconds(maxOf(c.trigger.repeatMs, c.trigger.cooldownMs))}.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
         Choice(
             "Phone camera", c.frontCamera, "Front", "Back",
             if (running && state.frontCamera != null && state.frontCamera != c.frontCamera) "Not available on this phone, using the other one"

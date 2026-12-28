@@ -3,27 +3,42 @@ package epicshot.core.trigger
 data class TriggerConfig(
     val highThreshold: Float = 0.55f,
     val lowThreshold: Float = 0.30f,
-    val cooldownMs: Long = 3000,
+    val cooldownMs: Long = 8000,
     val smoothingMs: Long = 300,
     /** Fire this much ahead by extending the rising trend, to make up for Bluetooth and camera delay. */
     val leadMs: Long = 200,
     /** Ignore the first moments while the phone camera settles its exposure. */
     val warmupMs: Long = 2000,
     /** Fire again after this time even when the score stayed high. 0 waits for a new moment. */
-    val repeatMs: Long = 8000,
+    val repeatMs: Long = 20_000,
+    /** The moment is only over when the score stayed low for this long. One lost face is not the end of a smile. */
+    val rearmMs: Long = 1500,
 )
+
+/** How eager to be, as one choice. */
+enum class Amount(val trigger: TriggerConfig) {
+    FEWER(TriggerConfig(highThreshold = 0.75f, lowThreshold = 0.4f, cooldownMs = 15_000, repeatMs = 0)),
+    NORMAL(TriggerConfig()),
+    MORE(TriggerConfig(highThreshold = 0.4f, lowThreshold = 0.25f, cooldownMs = 3000, repeatMs = 8000)),
+}
 
 enum class TriggerState { WARMUP, ARMED, COOLDOWN, WAITING_FOR_LOW }
 
 data class Decision(val smoothed: Float, val projected: Float, val fire: Boolean, val state: TriggerState)
 
-/** Decides when to fire: smoothing, lead-time projection, hysteresis and cooldown. Not thread safe. */
+/** Decides when to fire: smoothing, lead-time projection, hysteresis and cooldown. Only [missed] may come from another thread. */
 class TriggerPolicy(private val config: TriggerConfig) {
     private val window = ArrayDeque<Pair<Long, Float>>()
     private val trend = ArrayDeque<Pair<Long, Float>>()
     private var startMs: Long? = null
     private var lastFireMs: Long? = null
     private var armed = true
+    private var lowSinceMs: Long? = null
+    private var retried = false
+    @Volatile private var missed = false
+
+    /** The last trigger gave no photo. It may try once more while the moment lasts. */
+    fun missed() { missed = true }
 
     fun reset() {
         window.clear()
@@ -31,6 +46,9 @@ class TriggerPolicy(private val config: TriggerConfig) {
         startMs = null
         lastFireMs = null
         armed = true
+        lowSinceMs = null
+        retried = false
+        missed = false
     }
 
     fun onScore(timeMs: Long, score: Float): Decision {
@@ -40,8 +58,27 @@ class TriggerPolicy(private val config: TriggerConfig) {
         trend.push(timeMs, smoothed, TREND_MS)
         val projected = (smoothed + maxOf(0f, slopePerMs()) * config.leadMs).coerceIn(0f, 1f)
 
-        if (!armed && smoothed <= minOf(config.lowThreshold, config.highThreshold)) armed = true
-        if (config.repeatMs > 0 && lastFireMs?.let { timeMs - it >= config.repeatMs } == true) armed = true
+        if (missed) {
+            missed = false
+            if (!retried) {
+                retried = true
+                armed = true
+                lastFireMs = null
+            }
+        }
+        if (smoothed <= minOf(config.lowThreshold, config.highThreshold)) {
+            val since = lowSinceMs ?: timeMs.also { lowSinceMs = it }
+            if (timeMs - since >= config.rearmMs) {
+                armed = true
+                retried = false
+            }
+        } else {
+            lowSinceMs = null
+        }
+        if (config.repeatMs > 0 && lastFireMs?.let { timeMs - it >= config.repeatMs } == true) {
+            armed = true
+            retried = false
+        }
 
         val coolingDown = lastFireMs?.let { timeMs - it < config.cooldownMs } ?: false
         val state = when {
@@ -50,7 +87,9 @@ class TriggerPolicy(private val config: TriggerConfig) {
             !armed -> TriggerState.WAITING_FOR_LOW
             else -> TriggerState.ARMED
         }
-        val fire = state == TriggerState.ARMED && projected >= config.highThreshold
+        val fire = state == TriggerState.ARMED && projected >= config.highThreshold &&
+            // The trend may be ahead, but it must not fire on a moment that is already over.
+            score >= config.highThreshold * MIN_NOW
         if (fire) {
             armed = false
             lastFireMs = timeMs
@@ -81,5 +120,6 @@ class TriggerPolicy(private val config: TriggerConfig) {
 
     private companion object {
         const val TREND_MS = 400L
+        const val MIN_NOW = 0.8f
     }
 }
