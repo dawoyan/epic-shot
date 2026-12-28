@@ -16,7 +16,7 @@ navigationUiKtx = "2.10.2"
 recyclerview = "1.4.0"
 org-jetbrains-kotlin-android = "2.4.20"
 
-composeBom = "2026.12.00"
+composeBom = "2026.09.00"
 camerax = "1.7.0"
 activityCompose = "1.13.1"
 lifecycle = "2.11.1"

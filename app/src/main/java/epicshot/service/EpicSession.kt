@@ -1,0 +1,97 @@
+package epicshot.service
+
+import android.content.Context
+import android.os.SystemClock
+import androidx.camera.core.Preview
+import epicshot.core.detect.Signal
+import epicshot.core.log.Outcome
+import epicshot.core.log.TriggerRecord
+import epicshot.core.remote.CameraRemote
+import epicshot.core.remote.FireResult
+import epicshot.core.remote.SequencedCameraRemote
+import epicshot.core.score.Score
+import epicshot.core.trigger.Decision
+import epicshot.remote.AlphaRemotePort
+import epicshot.settings.EpicConfig
+import epicshot.settings.EpicSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+
+data class Sample(val timeMs: Long, val signals: Map<Signal, Float>, val score: Score, val decision: Decision)
+
+enum class RunState { OFF, STOPPED, RUNNING }
+
+data class SessionState(
+    val run: RunState = RunState.OFF,
+    /** Shots taken, or "would trigger" events in a dry run, since the last start. */
+    val triggers: Int = 0,
+    val misses: Int = 0,
+    val fps: Int = 0,
+    val thermalStatus: Int = 0,
+    val batteryLow: Boolean = false,
+    val cameraProblem: String? = null,
+    val focusFailures: Int = 0,
+)
+
+/** State shared by the service and the screens. Lives as long as the process. */
+class EpicSession private constructor(context: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val settings = EpicSettings(context)
+    /** Null until the stored settings have been read. */
+    val config: StateFlow<EpicConfig?> = settings.config.stateIn(scope, SharingStarted.Eagerly, null)
+    val remote: CameraRemote = SequencedCameraRemote(AlphaRemotePort(context, scope), SystemClock::elapsedRealtime)
+    val log = TriggerLog(context, scope)
+
+    val state = MutableStateFlow(SessionState())
+    val samples = MutableStateFlow<List<Sample>>(emptyList())
+    /** Set by the live screen while it is visible. */
+    val previewSurface = MutableStateFlow<Preview.SurfaceProvider?>(null)
+
+    fun addSample(sample: Sample) {
+        samples.update { old -> old.dropWhile { sample.timeMs - it.timeMs > GRAPH_MS } + sample }
+    }
+
+    /** Sends a real trigger and logs how it went. */
+    suspend fun fire(score: Float, parts: Map<Signal, Float>) {
+        val now = System.currentTimeMillis()
+        val result = remote.fire((config.value ?: EpicConfig()).fire)
+        val shot = result as? FireResult.Shot
+        log.add(TriggerRecord(now, score, parts, result.toOutcome(), shot?.focusMs, shot?.shutterMs))
+        state.update {
+            it.copy(
+                triggers = it.triggers + if (shot != null) 1 else 0,
+                misses = it.misses + if (shot == null) 1 else 0,
+                focusFailures = when (result) {
+                    is FireResult.Shot -> 0
+                    FireResult.NoFocus -> it.focusFailures + 1
+                    else -> it.focusFailures
+                },
+            )
+        }
+    }
+
+    private fun FireResult.toOutcome() = when (this) {
+        is FireResult.Shot -> Outcome.SHOT
+        FireResult.NoFocus -> Outcome.NO_FOCUS
+        FireResult.NoShutter -> Outcome.NO_SHUTTER
+        FireResult.NotConnected -> Outcome.NOT_CONNECTED
+        FireResult.ConnectionLost -> Outcome.CONNECTION_LOST
+        FireResult.Busy -> Outcome.BUSY
+    }
+
+    companion object {
+        const val GRAPH_MS = 30_000L
+
+        @Volatile private var instance: EpicSession? = null
+
+        fun get(context: Context): EpicSession = instance ?: synchronized(this) {
+            instance ?: EpicSession(context.applicationContext).also { instance = it }
+        }
+    }
+}

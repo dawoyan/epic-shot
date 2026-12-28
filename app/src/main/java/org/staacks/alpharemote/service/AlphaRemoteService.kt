@@ -214,11 +214,16 @@ class AlphaRemoteService : CompanionDeviceService() {
     private fun onConnect() {
         Log.d(MainActivity.TAG, "onConnect")
         notificationUI?.let {
-            startForeground(
-                it.notificationId,
-                it.start(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
-            )
+            try {
+                startForeground(
+                    it.notificationId,
+                    it.start(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+                )
+            } catch (e: IllegalStateException) {
+                // Epic Shot: Android may refuse this on a reconnect in the background. The connection still works.
+                Log.e(MainActivity.TAG, "Could not enter foreground: $e")
+            }
         }
     }
 
@@ -228,7 +233,11 @@ class AlphaRemoteService : CompanionDeviceService() {
         cancelPendingActionSteps()
         stopForeground(STOP_FOREGROUND_REMOVE)
         notificationUI?.stop()
-        cameraBLE = null
+        // Epic Shot: After a short interruption Android reconnects the same CameraBLE. Forgetting it here
+        // would show the camera as ready again while every command is lost. It is only dropped once it
+        // has been closed, which happens when the camera disappears or is removed.
+        if (cameraBLE?.isClosed != false)
+            cameraBLE = null
     }
 
     private fun executeCameraAction(cameraAction: CameraAction, down: Boolean, up: Boolean) {

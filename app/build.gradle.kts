@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.jetbrainsKotlinAndroid)
     alias(libs.plugins.org.jetbrains.kotlin.kapt)
+    alias(libs.plugins.kotlinCompose)
 }
 
 android {
@@ -11,11 +12,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "org.staacks.alpharemote"
+        applicationId = "com.dawoyan.epicshot"
         minSdk = 31
         targetSdk = 37
-        versionCode = 10500 //xyyzz -> x.y and z for subversions like betas if required.
-        versionName = "1.5"
+        versionCode = 100 //0.1.0, based on alpharemote 1.5
+        versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -34,6 +35,7 @@ android {
         viewBinding = true
         dataBinding = true
         buildConfig = true
+        compose = true
     }
 
     dependenciesInfo {
@@ -48,6 +50,17 @@ kotlin {
 }
 
 dependencies {
+
+    implementation(project(":epic-core"))
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.service)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
 
     implementation(libs.androidx.core)
     implementation(libs.androidx.appcompat)

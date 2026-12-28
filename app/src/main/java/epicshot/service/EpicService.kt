@@ -1,0 +1,322 @@
+package epicshot.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.BatteryManager
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import android.util.Size
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.lifecycle.awaitInstance
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import epicshot.core.detect.MotionDetector
+import epicshot.core.log.Outcome
+import epicshot.core.log.TriggerRecord
+import epicshot.core.remote.RemoteStatus
+import epicshot.core.score.EpicScorer
+import epicshot.core.trigger.FrameThrottle
+import epicshot.core.trigger.TriggerPolicy
+import epicshot.core.trigger.analysisFps
+import epicshot.settings.EpicConfig
+import epicshot.ui.EpicActivity
+import epicshot.vision.toLumaFrame
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.staacks.alpharemote.R
+import java.util.concurrent.Executors
+
+/**
+ * Watches the phone camera and fires. Stop only pauses the analysis: the service stays in the
+ * foreground, because Android would not let it open the camera again from the notification otherwise.
+ */
+class EpicService : LifecycleService() {
+    private val session by lazy { EpicSession.get(this) }
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private val powerManager by lazy { getSystemService(PowerManager::class.java) }
+    private val wakeLock by lazy { powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "EpicShot::Analysis") }
+
+    private var provider: ProcessCameraProvider? = null
+    private var preview: Preview? = null
+    private var runJob: Job? = null
+
+    @Volatile private var pipeline: Pipeline? = null
+    @Volatile private var lastFrameMs = 0L
+
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        session.state.update { it.copy(thermalStatus = status) }
+    }
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            val charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            session.state.update { it.copy(batteryLow = level >= 0 && !charging && level * 100 / scale <= LOW_BATTERY_PERCENT) }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, "Epic Shot running", NotificationManager.IMPORTANCE_LOW)
+        )
+        powerManager.addThermalStatusListener(mainExecutor, thermalListener)
+        ContextCompat.registerReceiver(
+            this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        lifecycleScope.launch {
+            session.previewSurface.collect { preview?.surfaceProvider = it }
+        }
+        lifecycleScope.launch {
+            // Everything the notification shows, so it is only updated when its text changes.
+            combine(session.state, session.remote.status, session.config) { state, remote, config ->
+                notificationText(state, remote, config)
+            }.distinctUntilChanged().collect {
+                if (session.state.value.run != RunState.OFF)
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        when (intent?.action) {
+            ACTION_START -> start()
+            ACTION_STOP -> stop()
+            else -> close()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun start() {
+        if (session.state.value.run == RunState.RUNNING) return
+        try {
+            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        } catch (e: Exception) { // Missing permission, or started while the app is not visible
+            Log.e(TAG, "Cannot start", e)
+            session.state.update { it.copy(cameraProblem = "Android did not allow the start. Open the app and try again.") }
+            close()
+            return
+        }
+        session.samples.value = emptyList()
+        session.state.update {
+            it.copy(run = RunState.RUNNING, triggers = 0, misses = 0, focusFailures = 0, cameraProblem = null)
+        }
+        @Suppress("WakelockTimeout") // Held until the user stops the session
+        if (!wakeLock.isHeld) wakeLock.acquire()
+
+        runJob = lifecycleScope.launch {
+            session.config.filterNotNull().first()
+            launch {
+                session.config.filterNotNull().collect { config ->
+                    // The motion history stays valid when a setting changes, so the detector is kept.
+                    pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector())
+                }
+            }
+            launch {
+                combine(session.config.filterNotNull(), session.state) { c, s -> analysisFps(c.fps, s.thermalStatus) }
+                    .distinctUntilChanged()
+                    .collect { fps -> session.state.update { it.copy(fps = fps) } }
+            }
+            launch {
+                // Dry-run events and real shots must not end up in one counter.
+                session.config.filterNotNull().map { it.dryRun }.distinctUntilChanged().drop(1).collect {
+                    session.state.update { it.copy(triggers = 0, misses = 0, focusFailures = 0) }
+                }
+            }
+            bindCamera()
+            watchCamera()
+        }
+    }
+
+    private fun stop() {
+        runJob?.cancel()
+        runJob = null
+        provider?.unbindAll()
+        preview = null
+        pipeline = null
+        if (wakeLock.isHeld) wakeLock.release()
+        session.state.update { if (it.run == RunState.RUNNING) it.copy(run = RunState.STOPPED) else it }
+    }
+
+    private fun close() {
+        stop()
+        session.state.update { it.copy(run = RunState.OFF) }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        stop()
+        session.state.update { it.copy(run = RunState.OFF) }
+        powerManager.removeThermalStatusListener(thermalListener)
+        unregisterReceiver(batteryReceiver)
+        analysisExecutor.shutdown()
+        super.onDestroy()
+    }
+
+    private suspend fun bindCamera() {
+        try {
+            val cameraProvider = provider ?: ProcessCameraProvider.awaitInstance(this).also { provider = it }
+            cameraProvider.unbindAll()
+            lastFrameMs = SystemClock.elapsedRealtime()
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder().setResolutionStrategy(
+                        ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                    ).build()
+                ).build()
+            analysis.setAnalyzer(analysisExecutor, ::analyze)
+            val newPreview = Preview.Builder().build()
+            newPreview.surfaceProvider = session.previewSurface.value
+            cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, analysis)
+            preview = newPreview
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Cannot open the phone camera", e)
+            session.state.update { it.copy(cameraProblem = "Cannot open the phone camera: ${e.message}") }
+        }
+    }
+
+    /** Opens the camera again when no frames arrive, for example after another app used it. */
+    private suspend fun watchCamera() {
+        while (true) {
+            delay(1000)
+            if (SystemClock.elapsedRealtime() - lastFrameMs > STALL_MS) {
+                session.state.update { it.copy(cameraProblem = "No picture from the phone camera, trying again") }
+                bindCamera()
+            } else if (session.state.value.cameraProblem != null) {
+                session.state.update { it.copy(cameraProblem = null) }
+            }
+        }
+    }
+
+    private val throttle = FrameThrottle()
+
+    /** Runs on the analysis thread. */
+    private fun analyze(image: ImageProxy) = image.use {
+        val now = SystemClock.elapsedRealtime()
+        lastFrameMs = now
+        val current = pipeline ?: return@use
+        if (!throttle.accept(now, session.state.value.fps.coerceAtLeast(1))) return@use
+
+        val signals = current.motion.analyze(image.toLumaFrame(now))
+        val score = current.scorer.score(signals)
+        val decision = current.policy.onScore(now, score.total)
+        session.addSample(Sample(now, signals, score, decision))
+
+        if (decision.fire) {
+            val dryRun = current.config.dryRun
+            session.scope.launch {
+                if (dryRun) {
+                    session.log.add(TriggerRecord(System.currentTimeMillis(), decision.projected, score.parts, Outcome.WOULD_TRIGGER))
+                    session.state.update { it.copy(triggers = it.triggers + 1) }
+                } else {
+                    session.fire(decision.projected, score.parts)
+                }
+            }
+        }
+    }
+
+    private class Pipeline(val config: EpicConfig, val motion: MotionDetector) {
+        val scorer = EpicScorer(config.activeWeights)
+        val policy = TriggerPolicy(config.trigger)
+    }
+
+    private fun notificationText(state: SessionState, remote: RemoteStatus, config: EpicConfig?): Pair<String, String> {
+        val dryRun = config?.dryRun != false
+        val title = when {
+            state.run != RunState.RUNNING -> "Stopped"
+            dryRun -> "Dry run: ${state.triggers} would trigger"
+            else -> "Watching: ${state.triggers} shots" + if (state.misses > 0) ", ${state.misses} missed" else ""
+        }
+        val warnings = listOfNotNull(
+            state.cameraProblem,
+            "Battery low".takeIf { state.batteryLow },
+            "Phone is hot, slowed down".takeIf { state.thermalStatus >= 2 },
+            "Is the camera in manual focus?".takeIf { state.focusFailures >= 2 && !dryRun },
+        )
+        return title to (listOf("Sony: ${remote.label()}") + warnings).joinToString(" · ")
+    }
+
+    private fun notification(): Notification {
+        val state = session.state.value
+        val (title, text) = notificationText(state, session.remote.status.value, session.config.value)
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, EpicActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        fun action(label: String, action: String, code: Int) = NotificationCompat.Action(
+            0, label, PendingIntent.getService(this, code, intent(this, action), PendingIntent.FLAG_IMMUTABLE)
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_epic_status)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(if (state.run == RunState.RUNNING) action("Stop", ACTION_STOP, 1) else action("Start", ACTION_START, 2))
+            .addAction(action("Close", ACTION_CLOSE, 3))
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "epicshot"
+        private const val CHANNEL = "epicshot"
+        private const val NOTIFICATION_ID = 4711
+        private const val STALL_MS = 6000L
+        private const val LOW_BATTERY_PERCENT = 15
+        const val ACTION_START = "epicshot.START"
+        const val ACTION_STOP = "epicshot.STOP"
+        const val ACTION_CLOSE = "epicshot.CLOSE"
+
+        private fun intent(context: Context, action: String) = Intent(context, EpicService::class.java).setAction(action)
+
+        /** Call while the app is visible. */
+        fun start(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_START))
+        fun stop(context: Context) { context.startService(intent(context, ACTION_STOP)) }
+    }
+}
+
+fun RemoteStatus.label(): String = when (this) {
+    RemoteStatus.Disconnected -> "disconnected"
+    RemoteStatus.Connecting -> "connecting"
+    RemoteStatus.NotPaired -> "not paired"
+    RemoteStatus.RemoteDisabled -> "turn on Bluetooth Rmt Ctrl in the camera"
+    is RemoteStatus.Failed -> "error, $reason"
+    is RemoteStatus.Ready -> when {
+        shutterOpen -> "shutter open"
+        focusAcquired -> "focus acquired"
+        buttonsHeld -> "focusing"
+        else -> "connected"
+    }
+}

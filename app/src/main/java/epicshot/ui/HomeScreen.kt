@@ -1,0 +1,117 @@
+package epicshot.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.remote.RemoteStatus
+import epicshot.service.EpicSession
+import epicshot.service.RunState
+import epicshot.service.label
+import kotlinx.coroutines.launch
+
+@Composable
+fun HomeScreen(
+    session: EpicSession,
+    paired: Boolean,
+    problem: String?,
+    modifier: Modifier,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onRemote: (Int) -> Unit,
+) {
+    val state by session.state.collectAsStateWithLifecycle()
+    val remote by session.remote.status.collectAsStateWithLifecycle()
+    val config by session.config.collectAsStateWithLifecycle()
+    val records by session.log.records.collectAsStateWithLifecycle()
+    var testing by remember { mutableStateOf(false) }
+    val running = state.run == RunState.RUNNING
+    val c = config ?: return
+
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Epic Shot", style = MaterialTheme.typography.headlineMedium)
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sony camera", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (!paired && remote == RemoteStatus.Disconnected) "Not paired yet. A dry run works without it."
+                    else remote.label().replaceFirstChar(Char::uppercase)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ onRemote(PAIRING_PAGE) }) { Text(if (paired) "Pairing" else "Pair camera") }
+                    if (paired) OutlinedButton({ onRemote(REMOTE_PAGE) }) { Text("Remote") }
+                    if (remote is RemoteStatus.Ready) Button(enabled = !testing, onClick = {
+                        testing = true
+                        session.scope.launch {
+                            try { session.fire(0f, emptyMap()) } finally { testing = false }
+                        }
+                    }) { Text("Test shot") }
+                }
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Dry run", style = MaterialTheme.typography.titleMedium)
+                    Text(if (c.dryRun) "Only logs what would trigger" else "Takes real photos")
+                }
+                Switch(c.dryRun, { on -> session.scope.launch { session.settings.save(c.copy(dryRun = on)) } })
+            }
+        }
+
+        Button(
+            if (running) onStop else onStart,
+            Modifier.fillMaxWidth().height(64.dp),
+            colors = if (running) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
+        ) { Text(if (running) "Stop" else "Start", style = MaterialTheme.typography.titleLarge) }
+
+        if (state.run != RunState.OFF) {
+            Text(
+                "${state.triggers} " + (if (c.dryRun) "would trigger" else "shots") +
+                    if (state.misses > 0) ", ${state.misses} missed" else "",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            if (running) Text("Analysing ${state.fps} frames per second. You can turn the screen off.")
+        }
+
+        listOfNotNull(
+            problem,
+            state.cameraProblem,
+            "Battery is low.".takeIf { state.batteryLow },
+            "The phone is hot, so analysis is slowed down.".takeIf { state.thermalStatus >= 2 },
+            "The camera reported no focus ${state.focusFailures} times in a row. It may be set to manual focus, or it cannot focus on the scene."
+                .takeIf { state.focusFailures >= 2 },
+        ).forEach { Text(it, color = MaterialTheme.colorScheme.error) }
+
+        records.firstOrNull()?.let {
+            Text("Last event", style = MaterialTheme.typography.titleMedium)
+            RecordRow(it)
+        }
+    }
+}

@@ -1,0 +1,126 @@
+package epicshot.ui
+
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.detect.Signal
+import epicshot.core.trigger.TriggerState
+import epicshot.service.EpicSession
+import epicshot.service.RunState
+import epicshot.service.Sample
+
+@Composable
+fun LiveScreen(session: EpicSession, modifier: Modifier) {
+    val state by session.state.collectAsStateWithLifecycle()
+    val samples by session.samples.collectAsStateWithLifecycle()
+    val config by session.config.collectAsStateWithLifecycle()
+    val c = config ?: return
+
+    if (state.run != RunState.RUNNING) {
+        Column(modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Text("Press Start on the Home tab to see the camera and the score here.")
+        }
+        return
+    }
+
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CameraPreview(session)
+        val last = samples.lastOrNull()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("%.2f".format(last?.decision?.projected ?: 0f), style = MaterialTheme.typography.displaySmall)
+            Text(
+                when (last?.decision?.state) {
+                    TriggerState.WARMUP -> "Settling"
+                    TriggerState.ARMED -> "Ready to fire at %.2f".format(c.trigger.highThreshold)
+                    TriggerState.COOLDOWN -> "Cooldown"
+                    TriggerState.WAITING_FOR_LOW -> "Waiting for the score to fall below %.2f".format(c.trigger.lowThreshold)
+                    null -> "Waiting for the camera"
+                },
+                Modifier.padding(start = 16.dp),
+            )
+        }
+        ScoreGraph(samples, c.trigger.highThreshold, c.trigger.lowThreshold)
+        c.activeWeights.forEach { (signal, _) ->
+            val value = last?.signals?.get(signal) ?: 0f
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(signal.label(), Modifier.width(130.dp))
+                LinearProgressIndicator({ value }, Modifier.weight(1f))
+                Text("%.2f".format(value), Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraPreview(session: EpicSession) {
+    val context = LocalContext.current
+    val view = remember {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+        }
+    }
+    // The preview is taken off the camera when the screen goes off, the analysis goes on.
+    LifecycleStartEffect(view) {
+        val provider = view.surfaceProvider
+        session.previewSurface.value = provider
+        onStopOrDispose { session.previewSurface.compareAndSet(provider, null) }
+    }
+    AndroidView({ view }, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+}
+
+/** The last 30 seconds: smoothed score, both thresholds, and a vertical line per trigger. */
+@Composable
+private fun ScoreGraph(samples: List<Sample>, high: Float, low: Float) {
+    val line = MaterialTheme.colorScheme.primary
+    val fire = MaterialTheme.colorScheme.error
+    val grid = MaterialTheme.colorScheme.outline
+    Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+        fun y(v: Float) = size.height * (1 - v.coerceIn(0f, 1f))
+        val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 12f))
+        listOf(high, low).forEach { drawLine(grid, Offset(0f, y(it)), Offset(size.width, y(it)), 2f, pathEffect = dash) }
+        val end = samples.lastOrNull()?.timeMs ?: return@Canvas
+        fun x(t: Long) = size.width * (1 - (end - t).toFloat() / EpicSession.GRAPH_MS)
+        val path = Path()
+        samples.forEachIndexed { i, s ->
+            if (i == 0) path.moveTo(x(s.timeMs), y(s.decision.smoothed)) else path.lineTo(x(s.timeMs), y(s.decision.smoothed))
+            if (s.decision.fire) drawLine(fire, Offset(x(s.timeMs), 0f), Offset(x(s.timeMs), size.height), 4f)
+        }
+        drawPath(path, line, style = Stroke(5f))
+    }
+}
+
+fun Signal.label() = when (this) {
+    Signal.MOTION -> "Motion"
+    Signal.BURST -> "Sudden change"
+}

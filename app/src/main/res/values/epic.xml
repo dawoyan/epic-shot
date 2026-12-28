@@ -1,0 +1,8 @@
+<resources>
+    <string name="epic_app_name" translatable="false">Epic Shot</string>
+    <color name="epic_icon_background">#14213D</color>
+    <style name="Theme.EpicShot" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+</resources>

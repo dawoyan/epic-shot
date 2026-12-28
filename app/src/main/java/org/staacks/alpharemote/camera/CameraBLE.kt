@@ -58,6 +58,9 @@ class CameraBLE(val scope: CoroutineScope, context: Context, val address: String
     private var device: BluetoothDevice? = null
     private var gatt: BluetoothGatt? = null
 
+    // Epic Shot: false while the connection is only interrupted and Android will restore it (autoConnect)
+    val isClosed: Boolean get() = gatt == null
+
     private val bluetoothGattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
             Log.d(MainActivity.TAG, "onConnectionStateChange: status $status, newState $newState")
