@@ -1,0 +1,53 @@
+package epicshot.core.log
+
+import epicshot.core.detect.Signal
+import java.time.Instant
+import java.util.Locale
+
+enum class Outcome { WOULD_TRIGGER, SHOT, NO_FOCUS, NO_SHUTTER, NOT_CONNECTED, CONNECTION_LOST, BUSY }
+
+data class TriggerRecord(
+    val epochMs: Long,
+    /** The value compared with the threshold: smoothed and projected ahead by the lead time. */
+    val score: Float,
+    val parts: Map<Signal, Float>,
+    val outcome: Outcome,
+    val focusMs: Long? = null,
+    val shutterMs: Long? = null,
+) {
+    /** The detectors that contributed noticeably, strongest first. */
+    val firedBy: List<Signal> get() = parts.filterValues { it >= 0.05f }.entries.sortedByDescending { it.value }.map { it.key }
+
+    fun toCsv(): String = listOf(
+        Instant.ofEpochMilli(epochMs).toString(),
+        epochMs.toString(),
+        number(score),
+        firedBy.joinToString("+") { it.name },
+        parts.entries.joinToString(" ") { "${it.key.name}=${number(it.value)}" },
+        outcome.name,
+        focusMs?.toString().orEmpty(),
+        shutterMs?.toString().orEmpty(),
+    ).joinToString(",")
+
+    companion object {
+        const val CSV_HEADER = "time_utc,epoch_ms,score,fired_by,parts,outcome,focus_ms,shutter_ms"
+
+        private fun number(value: Float) = String.format(Locale.ROOT, "%.3f", value)
+
+        /** Null for a line that is damaged or not a record. */
+        fun fromCsv(line: String): TriggerRecord? = runCatching {
+            val f = line.split(",")
+            TriggerRecord(
+                epochMs = f[1].toLong(),
+                score = f[2].toFloat(),
+                parts = f[4].split(" ").filter { it.isNotEmpty() }.associate {
+                    val (name, value) = it.split("=")
+                    Signal.valueOf(name) to value.toFloat()
+                },
+                outcome = Outcome.valueOf(f[5]),
+                focusMs = f[6].toLongOrNull(),
+                shutterMs = f[7].toLongOrNull(),
+            )
+        }.getOrNull()
+    }
+}

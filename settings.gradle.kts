@@ -19,6 +19,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Bluetooth Remote for Sony Cameras"
+rootProject.name = "Epic Shot"
 include(":app")
+include(":epic-core")
  
