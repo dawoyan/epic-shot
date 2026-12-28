@@ -11,7 +11,7 @@ import org.junit.Test
 
 class TriggerPolicyTest {
     private val config = TriggerConfig(
-        highThreshold = 0.6f, lowThreshold = 0.3f, cooldownMs = 3000, smoothingMs = 200, leadMs = 0, warmupMs = 0,
+        highThreshold = 0.6f, lowThreshold = 0.3f, cooldownMs = 3000, smoothingMs = 200, leadMs = 0, warmupMs = 0, repeatMs = 0,
     )
 
     /** Feeds a score curve at 10 fps and returns the times it fired. */

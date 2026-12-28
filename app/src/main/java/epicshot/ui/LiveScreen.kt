@@ -36,13 +36,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import epicshot.core.detect.Signal
+import epicshot.core.status.Fix
 import epicshot.core.trigger.TriggerState
 import epicshot.service.EpicSession
 import epicshot.service.RunState
 import epicshot.service.Sample
 
 @Composable
-fun LiveScreen(session: EpicSession, modifier: Modifier) {
+fun LiveScreen(session: EpicSession, phone: PhoneState, modifier: Modifier, onFix: (Fix) -> Unit) {
     val state by session.state.collectAsStateWithLifecycle()
     val samples by session.samples.collectAsStateWithLifecycle()
     val config by session.config.collectAsStateWithLifecycle()
@@ -60,6 +61,7 @@ fun LiveScreen(session: EpicSession, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CameraPreview(session, c.sonyView)
+        StatusCard(session, phone, onFix)
         Text(
             "Dashed frame: what the Sony sees. Match it in Settings. " + if (state.frontCamera == false) "Back camera." else "Front camera.",
             style = MaterialTheme.typography.bodySmall,
@@ -151,4 +153,6 @@ fun Signal.label() = when (this) {
     Signal.OBJECT -> "Subject in view"
     Signal.PET -> "Pet position"
     Signal.PEOPLE -> "People together"
+    Signal.FUNNY -> "Funny face"
+    Signal.GEMMA -> "Gemma"
 }

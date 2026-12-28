@@ -17,7 +17,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Turns upright pictures into signals. Used from a single thread. */
 class SceneReader(private val context: Context) : AutoCloseable {
-    class Reading(val signals: Map<Signal, Float>, val seen: String)
+    class Reading(
+        val signals: Map<Signal, Float>,
+        val seen: String,
+        val facesOutside: Int = 0,
+        /** The raw expression of each face, for the diagnostics. */
+        val faces: String = "",
+    )
 
     private var objects: ObjectFinder? = null
     private var faces: FaceFinder? = null
@@ -36,12 +42,13 @@ class SceneReader(private val context: Context) : AutoCloseable {
         if (Signal.PET in wanted)
             pets.score(timeMs, found.filter { it.name in PETS }, sonyFrame)?.let { signals[Signal.PET] = it }
         val people = found.filter { it.name == PERSON }.map { it.box }
-        val allFaces = if (Signal.FACE in wanted || Signal.PEOPLE in wanted) attempt("Faces") {
+        val allFaces = if (wanted.any { it in NEED_FACES }) attempt("Faces") {
             (faces ?: FaceFinder(context).also { faces = it }).find(picture, timeMs, people)
         }.orEmpty() else emptyList()
         // A smile outside the Sony's view would only give a photo without it.
         val sonyFaces = allFaces.filter { sonyFrame.contains(it.centerX, it.centerY) }
         if (Signal.FACE in wanted) faceSignal(sonyFaces.map { it.reading })?.let { signals[Signal.FACE] = it }
+        if (Signal.FUNNY in wanted) sonyFaces.maxOfOrNull { it.reading.funny }?.let { signals[Signal.FUNNY] = it }
         if (Signal.PEOPLE in wanted)
             PeopleScorer.score(people, sonyFaces.map { GroupFace(it.facing, it.reading.eyesOpen) }, sonyFrame)
                 ?.let { signals[Signal.PEOPLE] = it }
@@ -54,7 +61,11 @@ class SceneReader(private val context: Context) : AutoCloseable {
 
         val names = found.groupingBy { it.name }.eachCount().toMutableMap()
         if (allFaces.isNotEmpty()) names["face"] = allFaces.size
-        return Reading(signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name })
+        return Reading(
+            signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name },
+            allFaces.size - sonyFaces.size,
+            allFaces.joinToString(" | ") { (if (it in sonyFaces) "" else "(outside) ") + it.shape },
+        )
     }
 
     /** One failing model must not stop the others or the motion trigger. */
@@ -77,12 +88,17 @@ class SceneReader(private val context: Context) : AutoCloseable {
 
     private companion object {
         // Faces too: people are the hint where to look for small faces.
-        val NEED_OBJECTS = setOf(Signal.OBJECT, Signal.PET, Signal.FACE, Signal.PEOPLE)
+        val NEED_OBJECTS = setOf(Signal.OBJECT, Signal.PET, Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.GEMMA)
+        val NEED_FACES = setOf(Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.GEMMA)
     }
 }
 
 /** Runs the models on their own thread. Frames that arrive while it is busy are skipped. */
-class SceneAnalyzer(context: Context) : AutoCloseable {
+class SceneAnalyzer(
+    context: Context,
+    /** Gets each picture after it was read. The bitmap may be kept. */
+    private val onPicture: (Bitmap, SceneReader.Reading, Box) -> Unit = { _, _, _ -> },
+) : AutoCloseable {
     @Volatile var enabled: Set<Signal> = emptySet()
     @Volatile var sonyFrame: Box = Box.centered(1f)
 
@@ -94,7 +110,7 @@ class SceneAnalyzer(context: Context) : AutoCloseable {
     @Volatile private var result: Result? = null
 
     /** What the models recognised last, for the live screen. */
-    val seen: String get() = result?.reading?.seen.orEmpty()
+    val reading: SceneReader.Reading? get() = result?.reading
 
     /** Call from the analysis thread. The image may be closed as soon as this returns. */
     fun offer(image: ImageProxy, timeMs: Long) {
@@ -105,7 +121,11 @@ class SceneAnalyzer(context: Context) : AutoCloseable {
             val degrees = image.imageInfo.rotationDegrees
             executor.execute {
                 try {
-                    result = Result(timeMs, reader.read(picture.upright(degrees), timeMs, wanted, sonyFrame))
+                    val upright = picture.upright(degrees)
+                    val frame = sonyFrame
+                    val reading = reader.read(upright, timeMs, wanted, frame)
+                    result = Result(timeMs, reading)
+                    onPicture(upright, reading, frame)
                 } finally {
                     busy.set(false)
                 }
@@ -127,7 +147,7 @@ class SceneAnalyzer(context: Context) : AutoCloseable {
 
     private companion object {
         const val MAX_AGE_MS = 700L
-        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE)
+        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE, Signal.FUNNY, Signal.GEMMA)
     }
 }
 

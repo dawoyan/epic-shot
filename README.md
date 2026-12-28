@@ -4,7 +4,7 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.3.0:** tested in an Android 14 emulator with photos of a smiling person and a cat. Nothing has been tested with a real camera yet.
+**State of 0.4.0:** tested in an Android 14 emulator with photos of a smiling person and a cat. Pairing and Test shot work with a real α7 III. Automatic shots with the real camera are not confirmed yet.
 
 ## What it shoots
 
@@ -13,15 +13,27 @@ Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian St
 | Signal | High when |
 | --- | --- |
 | Smile or laugh | Anyone smiles with open eyes, or laughs |
+| Funny face | Wide open or crooked mouth, pout, puffed cheeks, wrinkled nose, a wink. The limits are first estimates |
 | People together | Two or more people all look at the camera, or two people overlap as in a hug |
 | Jump, hands up | Both hands above the head, or a body moving fast |
 | Pet position | A pet is whole, large enough, near the middle and holding still |
+| Gemma | Gemma says the picture shows a moment worth a photo (optional, see below) |
 
 Only what lies in the dashed frame on **Live** counts. It stands for what the Sony sees.
 
 **Custom mix:** the weighted average of all detectors, including motion, sudden change and "subject in view". Detectors without a subject in view are left out of the average.
 
 The models are from Google MediaPipe (Apache 2.0) and run on the phone. The app has no network permission.
+
+## Gemma
+
+Epic Shot can also ask Gemma 4 E2B about the scene. It opens the model file that other apps on the phone share, `Documents/Shared/gemma-4-e2b.litertlm`, and only reads it. Android's "All files access" is needed for that.
+
+The fast detectors never wait for Gemma, because a smile is over before it answers. Its yes is one more signal that can fire, for moments the other detectors do not know. An answer that took more than 6 seconds does not fire. Gemma runs in its own process, only when someone is in the picture, and pauses while the phone is hot or its battery low. It needs several GB of memory while running.
+
+## Why no photo?
+
+The card at the top of **Home** and **Live** says what prevents photos and what the detectors are waiting for. **Send diagnostics** on Home and Log shares a text file with settings, scores, connection history and errors. It has no pictures, and Bluetooth addresses are masked.
 
 ## Place the phone
 
@@ -58,7 +70,7 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 1. Leave **Dry run** on and press **Start**. Open **Live**.
 2. Watch the score while nothing special happens. Set *Fire at score* clearly above that level.
 3. Let the action happen. If the red line in the graph comes too late, raise *Fire ahead by*. If it never comes, lower *Fire at score*.
-4. *Ready again below* must be higher than the quiet level, or the app fires once and then waits forever.
+4. *Ready again below* must be higher than the quiet level, or the app only fires again after *Another photo while the moment lasts*.
 5. Export the log as CSV to compare settings.
 6. Turn Dry run off. The log then shows how long focus and shutter took, which is a good start for *Fire ahead by*.
 
@@ -78,7 +90,8 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 - Reconnecting depends on Android noticing the camera. The upstream project has had trouble with this on some phones.
 - **Start** needs the app to be open. After that, Stop and Start also work from the notification, until you press Close.
 - It cannot tell a child from an adult, or which way a pet looks.
-- One long smile gives one photo. The score has to fall below *Ready again below* before the next one.
+- A moment that lasts gives another photo every 8 seconds (*Another photo while the moment lasts*).
+- Gemma was only tested on an emulator's processor, where an answer took 8 to 9 seconds. Its speed on a phone's graphics chip is not known yet.
 - "People together" sees two people in front of each other as close together. Hugs have not been tested with photos.
 - Views without people or animals, such as sunsets, are not recognised.
 - Small, distant faces are not found. In the test, a face of about 40 pixels in a 1280x960 picture still worked.

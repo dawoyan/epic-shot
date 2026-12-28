@@ -26,7 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.detect.Signal
 import epicshot.core.remote.RemoteStatus
+import epicshot.core.status.Fix
+import epicshot.gemma.GemmaState
 import epicshot.service.EpicSession
 import epicshot.service.RunState
 import epicshot.service.label
@@ -50,12 +53,14 @@ private fun Choice(title: String, firstChosen: Boolean, first: String, second: S
 @Composable
 fun HomeScreen(
     session: EpicSession,
-    paired: Boolean,
+    phone: PhoneState,
     problem: String?,
     modifier: Modifier,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onRemote: (Int) -> Unit,
+    onFix: (Fix) -> Unit,
+    onAllowFiles: () -> Unit,
 ) {
     val state by session.state.collectAsStateWithLifecycle()
     val remote by session.remote.status.collectAsStateWithLifecycle()
@@ -64,12 +69,40 @@ fun HomeScreen(
     var testing by remember { mutableStateOf(false) }
     val running = state.run == RunState.RUNNING
     val c = config ?: return
+    val paired = phone.paired
+    val gemma by session.gemma.collectAsStateWithLifecycle()
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Epic Shot", style = MaterialTheme.typography.headlineMedium)
+
+        StatusCard(session, phone, onFix)
+
+        Button(
+            if (running) onStop else onStart,
+            Modifier.fillMaxWidth().height(64.dp),
+            colors = if (running) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
+        ) { Text(if (running) "Stop" else "Start", style = MaterialTheme.typography.titleLarge) }
+
+        if (state.run != RunState.OFF) {
+            Text(
+                "${state.triggers} " + (if (c.dryRun) "would trigger" else "shots") +
+                    if (state.misses > 0) ", ${state.misses} missed" else "",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            if (running) Text("Analysing ${state.fps} frames per second. You can turn the screen off.")
+        }
+
+        listOfNotNull(
+            problem,
+            state.cameraProblem,
+            "Battery is low.".takeIf { state.batteryLow },
+            "The phone is hot, so analysis is slowed down.".takeIf { state.thermalStatus >= 2 },
+            "The camera reported no focus ${state.focusFailures} times in a row. It may be set to manual focus, or it cannot focus on the scene."
+                .takeIf { state.focusFailures >= 2 },
+        ).forEach { Text(it, color = MaterialTheme.colorScheme.error) }
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -103,7 +136,7 @@ fun HomeScreen(
 
         Choice(
             "Shoot when", c.mode == Mode.PEOPLE_AND_PETS, "People and pets", "Custom mix",
-            if (c.mode == Mode.PEOPLE_AND_PETS) "Anyone smiles, laughs, jumps or raises both hands, a group looks at the camera, people are close together, or a pet is whole, centred and still"
+            if (c.mode == Mode.PEOPLE_AND_PETS) "Anyone smiles, laughs, makes a funny face, jumps or raises both hands, a group looks at the camera, people are close together, or a pet is whole, centred and still"
             else "The weighted score from Settings is high enough",
         ) { first -> session.scope.launch { session.settings.save(c.copy(mode = if (first) Mode.PEOPLE_AND_PETS else Mode.CUSTOM)) } }
         Choice(
@@ -112,33 +145,41 @@ fun HomeScreen(
             else "Point it the same way as the Sony",
         ) { front -> session.scope.launch { session.settings.save(c.copy(frontCamera = front)) } }
 
-        Button(
-            if (running) onStop else onStart,
-            Modifier.fillMaxWidth().height(64.dp),
-            colors = if (running) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
-        ) { Text(if (running) "Stop" else "Start", style = MaterialTheme.typography.titleLarge) }
-
-        if (state.run != RunState.OFF) {
-            Text(
-                "${state.triggers} " + (if (c.dryRun) "would trigger" else "shots") +
-                    if (state.misses > 0) ", ${state.misses} missed" else "",
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            if (running) Text("Analysing ${state.fps} frames per second. You can turn the screen off.")
+        val useGemma = Signal.GEMMA in c.activeSignals
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Gemma", style = MaterialTheme.typography.titleMedium)
+                        Text(gemmaText(useGemma, phone, gemma))
+                    }
+                    if (c.mode == Mode.PEOPLE_AND_PETS) Switch(useGemma, { on ->
+                        session.scope.launch {
+                            session.settings.save(c.copy(disabled = if (on) c.disabled - Signal.GEMMA else c.disabled + Signal.GEMMA))
+                        }
+                    })
+                }
+                if (useGemma && !phone.filesAllowed) Button(onAllowFiles) { Text("Allow file access") }
+            }
         }
-
-        listOfNotNull(
-            problem,
-            state.cameraProblem,
-            "Battery is low.".takeIf { state.batteryLow },
-            "The phone is hot, so analysis is slowed down.".takeIf { state.thermalStatus >= 2 },
-            "The camera reported no focus ${state.focusFailures} times in a row. It may be set to manual focus, or it cannot focus on the scene."
-                .takeIf { state.focusFailures >= 2 },
-        ).forEach { Text(it, color = MaterialTheme.colorScheme.error) }
 
         records.firstOrNull()?.let {
             Text("Last event", style = MaterialTheme.typography.titleMedium)
             RecordRow(it)
         }
+        DiagnosticsButtons(session)
+    }
+}
+
+private fun gemmaText(on: Boolean, phone: PhoneState, state: GemmaState): String = when {
+    !on -> "Off. Only the fast detectors look for moments."
+    !phone.filesAllowed -> "Uses the Gemma file in Documents/Shared, like Smart Cam. Android asks for file access once."
+    !phone.gemmaFound -> "The Gemma 4 E2B file is not in Documents/Shared, or it is incomplete."
+    else -> when (state) {
+        is GemmaState.Ready -> "Running on the ${state.backend}. " +
+            (state.lastAnswer?.let { "Last answer: $it, after %.1f s".format(state.tookMs / 1000f) } ?: "Waiting for someone in the picture.")
+        GemmaState.Loading -> "Loading. This can take a minute, the fast detectors already work."
+        is GemmaState.Failed -> "Not working: ${state.reason}. The fast detectors go on."
+        else -> "Shared file found. Also looks for good moments while the session runs."
     }
 }

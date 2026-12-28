@@ -4,7 +4,10 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 /** Smile, eyes and mouth, each 0..1, averaged over left and right. */
-data class FaceReading(val smile: Float, val eyesOpen: Float, val mouthOpen: Float = 0f)
+data class FaceReading(val smile: Float, val eyesOpen: Float, val mouthOpen: Float = 0f, val funny: Float = 0f)
+
+/** Few people reach 1 on MediaPipe's smile scale, so a clear smile already counts in full. */
+private const val FULL_SMILE = 0.7f
 
 /**
  * The best face counts, because one closed pair of eyes in a group should not hide a great smile.
@@ -14,7 +17,7 @@ fun faceSignal(faces: List<FaceReading>): Float? =
     faces.maxOfOrNull {
         val eyes = it.eyesOpen / 0.5f
         val laugh = it.mouthOpen / 0.3f
-        it.smile.coerceIn(0f, 1f) * maxOf(eyes, laugh).coerceIn(0f, 1f)
+        (it.smile / FULL_SMILE).coerceIn(0f, 1f) * maxOf(eyes, laugh).coerceIn(0f, 1f)
     }
 
 /** A body point in units of the picture height, y pointing down. */

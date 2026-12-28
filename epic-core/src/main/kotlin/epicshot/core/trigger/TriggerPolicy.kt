@@ -9,6 +9,8 @@ data class TriggerConfig(
     val leadMs: Long = 200,
     /** Ignore the first moments while the phone camera settles its exposure. */
     val warmupMs: Long = 2000,
+    /** Fire again after this time even when the score stayed high. 0 waits for a new moment. */
+    val repeatMs: Long = 8000,
 )
 
 enum class TriggerState { WARMUP, ARMED, COOLDOWN, WAITING_FOR_LOW }
@@ -39,6 +41,7 @@ class TriggerPolicy(private val config: TriggerConfig) {
         val projected = (smoothed + maxOf(0f, slopePerMs()) * config.leadMs).coerceIn(0f, 1f)
 
         if (!armed && smoothed <= minOf(config.lowThreshold, config.highThreshold)) armed = true
+        if (config.repeatMs > 0 && lastFireMs?.let { timeMs - it >= config.repeatMs } == true) armed = true
 
         val coolingDown = lastFireMs?.let { timeMs - it < config.cooldownMs } ?: false
         val state = when {

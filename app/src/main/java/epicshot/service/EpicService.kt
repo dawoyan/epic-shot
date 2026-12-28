@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.SystemClock
@@ -31,15 +32,18 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import epicshot.core.detect.Box
 import epicshot.core.detect.MotionDetector
+import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
 import epicshot.core.remote.RemoteStatus
 import epicshot.core.trigger.FrameThrottle
 import epicshot.core.trigger.TriggerPolicy
 import epicshot.core.trigger.analysisFps
+import epicshot.gemma.GemmaJudge
 import epicshot.settings.EpicConfig
 import epicshot.ui.EpicActivity
 import epicshot.vision.SceneAnalyzer
+import epicshot.vision.SceneReader
 import epicshot.vision.toLumaFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -70,6 +74,7 @@ class EpicService : LifecycleService() {
     private var analysis: ImageAnalysis? = null
     private var sceneAnalyzer: SceneAnalyzer? = null
     private var runJob: Job? = null
+    private val judge by lazy { GemmaJudge(this, session.gemma, session.events::add) }
 
     @Volatile private var pipeline: Pipeline? = null
     @Volatile private var lastFrameMs = 0L
@@ -114,6 +119,8 @@ class EpicService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_START -> start()
+            // The file access was given while the session was already running.
+            ACTION_GEMMA -> if (session.state.value.run == RunState.RUNNING) judge.connect() else if (session.state.value.run == RunState.OFF) stopSelf()
             ACTION_STOP -> stop()
             else -> close()
         }
@@ -142,7 +149,7 @@ class EpicService : LifecycleService() {
             launch {
                 session.config.filterNotNull().collect { config ->
                     // The motion history stays valid when a setting changes, so the detector is kept.
-                    val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService).also { sceneAnalyzer = it }
+                    val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::offerToGemma).also { sceneAnalyzer = it }
                     scene.enabled = config.activeSignals
                     scene.sonyFrame = Box.centered(config.sonyView)
                     pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector(), scene)
@@ -160,6 +167,11 @@ class EpicService : LifecycleService() {
                 }
             }
             launch { watchCamera() }
+            launch {
+                session.config.filterNotNull().map { Signal.GEMMA in it.activeSignals }.distinctUntilChanged().collect { on ->
+                    if (on) judge.connect() else judge.disconnect()
+                }
+            }
             session.config.filterNotNull().map { it.frontCamera }.distinctUntilChanged().collect { bindCamera() }
         }
     }
@@ -168,6 +180,7 @@ class EpicService : LifecycleService() {
         runJob?.cancel()
         runJob = null
         orientationListener.disable()
+        judge.disconnect()
         provider?.unbindAll()
         preview = null
         analysis = null
@@ -176,6 +189,12 @@ class EpicService : LifecycleService() {
         sceneAnalyzer = null
         if (wakeLock.isHeld) wakeLock.release()
         session.state.update { if (it.run == RunState.RUNNING) it.copy(run = RunState.STOPPED) else it }
+    }
+
+    /** On the model thread. Gemma is only asked when there is someone to photograph. */
+    private fun offerToGemma(picture: Bitmap, reading: SceneReader.Reading, sonyFrame: Box) {
+        val state = session.state.value
+        if (reading.seen.isNotEmpty() && state.thermalStatus < 2 && !state.batteryLow) judge.offer(picture, sonyFrame)
     }
 
     private fun close() {
@@ -227,6 +246,7 @@ class EpicService : LifecycleService() {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Cannot open the phone camera", e)
+            session.events.add("Phone camera: $e")
             session.state.update { it.copy(cameraProblem = "Cannot open the phone camera: ${e.message}") }
         }
     }
@@ -237,6 +257,7 @@ class EpicService : LifecycleService() {
             delay(1000)
             if (SystemClock.elapsedRealtime() - lastFrameMs > STALL_MS) {
                 session.state.update { it.copy(cameraProblem = "No picture from the phone camera, trying again") }
+                session.events.add("Phone camera: no frames, opening again")
                 bindCamera()
             } else if (session.state.value.cameraProblem != null) {
                 session.state.update { it.copy(cameraProblem = null) }
@@ -255,10 +276,14 @@ class EpicService : LifecycleService() {
 
         // The models are slower than the motion detector and run beside it on the newest frame.
         current.scene.offer(image, now)
-        val signals = current.motion.analyze(image.toLumaFrame(now)) + current.scene.latest(now)
+        val signals = current.motion.analyze(image.toLumaFrame(now)) + current.scene.latest(now) +
+            (judge.signal(now)?.takeIf { Signal.GEMMA in current.config.activeSignals }?.let { mapOf(Signal.GEMMA to it) }.orEmpty())
         val score = current.scorer.score(signals)
         val decision = current.policy.onScore(now, score.total)
-        session.addSample(Sample(now, signals, score, decision, current.scene.seen))
+        val reading = current.scene.reading
+        session.addSample(
+            Sample(now, signals, score, decision, reading?.seen.orEmpty(), reading?.facesOutside ?: 0), reading?.faces.orEmpty(),
+        )
 
         if (decision.fire) {
             val dryRun = current.config.dryRun
@@ -341,12 +366,14 @@ class EpicService : LifecycleService() {
         private const val LOW_BATTERY_PERCENT = 15
         const val ACTION_START = "epicshot.START"
         const val ACTION_STOP = "epicshot.STOP"
+        const val ACTION_GEMMA = "epicshot.GEMMA"
         const val ACTION_CLOSE = "epicshot.CLOSE"
 
         private fun intent(context: Context, action: String) = Intent(context, EpicService::class.java).setAction(action)
 
         /** Call while the app is visible. */
         fun start(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_START))
+        fun connectGemma(context: Context) { context.startService(intent(context, ACTION_GEMMA)) }
         fun stop(context: Context) { context.startService(intent(context, ACTION_STOP)) }
     }
 }

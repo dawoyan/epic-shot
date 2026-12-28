@@ -11,6 +11,8 @@ import epicshot.core.remote.FireResult
 import epicshot.core.remote.SequencedCameraRemote
 import epicshot.core.score.Score
 import epicshot.core.trigger.Decision
+import epicshot.diag.EventLog
+import epicshot.gemma.GemmaState
 import epicshot.remote.AlphaRemotePort
 import epicshot.settings.EpicConfig
 import epicshot.settings.EpicSettings
@@ -20,10 +22,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.staacks.alpharemote.BuildConfig
+import java.util.Locale
 
-data class Sample(val timeMs: Long, val signals: Map<Signal, Float>, val score: Score, val decision: Decision, val seen: String)
+data class Sample(
+    val timeMs: Long, val signals: Map<Signal, Float>, val score: Score, val decision: Decision, val seen: String,
+    val facesOutside: Int = 0,
+)
 
 enum class RunState { OFF, STOPPED, RUNNING }
 
@@ -49,13 +58,39 @@ class EpicSession private constructor(context: Context) {
     val config: StateFlow<EpicConfig?> = settings.config.stateIn(scope, SharingStarted.Eagerly, null)
     val remote: CameraRemote = SequencedCameraRemote(AlphaRemotePort(context, scope), SystemClock::elapsedRealtime)
     val log = TriggerLog(context, scope)
+    val events = EventLog(context, scope)
+    val gemma = MutableStateFlow<GemmaState>(GemmaState.Off)
 
     val state = MutableStateFlow(SessionState())
     val samples = MutableStateFlow<List<Sample>>(emptyList())
     /** Set by the live screen while it is visible. */
     val previewSurface = MutableStateFlow<Preview.SurfaceProvider?>(null)
 
-    fun addSample(sample: Sample) {
+    init {
+        events.add("App started, version ${BuildConfig.VERSION_NAME}")
+        scope.launch { remote.status.collect { events.add("Sony: ${it.label()}") } }
+        scope.launch { config.filterNotNull().collect { events.add("Settings: $it") } }
+        scope.launch {
+            log.added.collect { events.add("Trigger: ${it.outcome} score=${it.score} by ${it.firedBy}") }
+        }
+    }
+
+    private var lastLineMs = 0L
+
+    /** One line a second is enough to see afterwards why a moment did or did not fire. */
+    private fun addToEvents(sample: Sample, faces: String) {
+        if (sample.timeMs - lastLineMs < 1000 && !sample.decision.fire) return
+        lastLineMs = sample.timeMs
+        fun n(v: Float) = String.format(Locale.ROOT, "%.2f", v)
+        events.add(
+            "${sample.decision.state} ${n(sample.decision.projected)}${if (sample.decision.fire) " FIRE" else ""} " +
+                sample.signals.entries.joinToString(" ") { "${it.key}=${n(it.value)}" } +
+                " sees[${sample.seen}] faces[$faces]"
+        )
+    }
+
+    fun addSample(sample: Sample, faces: String) {
+        addToEvents(sample, faces)
         samples.update { old -> old.dropWhile { sample.timeMs - it.timeMs > GRAPH_MS } + sample }
     }
 

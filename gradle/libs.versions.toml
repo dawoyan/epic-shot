@@ -23,6 +23,7 @@ lifecycle = "2.11.1"
 coroutines = "1.11.0"
 
 [libraries]
+litertlm = { module = "com.google.ai.edge.litertlm:litertlm-android", version = "0.20.0" }
 mediapipe-vision = { module = "com.google.mediapipe:tasks-vision", version = "1.5.0" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }

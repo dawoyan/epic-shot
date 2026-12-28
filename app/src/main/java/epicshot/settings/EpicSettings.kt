@@ -40,7 +40,7 @@ data class EpicConfig(
     /** The signals that take part in the score. */
     val activeSignals: Set<Signal>
         get() = when (mode) {
-            Mode.PEOPLE_AND_PETS -> setOf(Signal.FACE, Signal.PEOPLE, Signal.POSE, Signal.PET)
+            Mode.PEOPLE_AND_PETS -> PEOPLE_AND_PETS_SIGNALS
             Mode.CUSTOM -> weights.filterValues { it > 0f }.keys
         } - disabled
 
@@ -54,7 +54,10 @@ data class EpicConfig(
         val DEFAULT_WEIGHTS = mapOf(
             Signal.MOTION to 0.5f, Signal.BURST to 0.3f, Signal.FACE to 0.4f, Signal.POSE to 0.4f, Signal.OBJECT to 0.1f,
             Signal.PET to 0.4f, Signal.PEOPLE to 0.4f,
+            Signal.FUNNY to 0.4f, Signal.GEMMA to 0.4f,
         )
+        val PEOPLE_AND_PETS_SIGNALS =
+            setOf(Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.POSE, Signal.PET, Signal.GEMMA)
     }
 }
 
@@ -77,6 +80,7 @@ class EpicSettings(context: Context) {
                 cooldownMs = p[COOLDOWN] ?: d.trigger.cooldownMs,
                 smoothingMs = p[SMOOTHING] ?: d.trigger.smoothingMs,
                 leadMs = p[LEAD] ?: d.trigger.leadMs,
+                repeatMs = p[REPEAT] ?: d.trigger.repeatMs,
             ),
             fire = d.fire.copy(
                 focusTimeoutMs = p[FOCUS_TIMEOUT] ?: d.fire.focusTimeoutMs,
@@ -99,6 +103,7 @@ class EpicSettings(context: Context) {
             p[COOLDOWN] = c.trigger.cooldownMs
             p[SMOOTHING] = c.trigger.smoothingMs
             p[LEAD] = c.trigger.leadMs
+            p[REPEAT] = c.trigger.repeatMs
             p[FOCUS_TIMEOUT] = c.fire.focusTimeoutMs
             p[HOLD] = c.fire.holdMs
             Signal.entries.forEach {
@@ -122,6 +127,7 @@ class EpicSettings(context: Context) {
         val COOLDOWN = longPreferencesKey("cooldown_ms")
         val SMOOTHING = longPreferencesKey("smoothing_ms")
         val LEAD = longPreferencesKey("lead_ms")
+        val REPEAT = longPreferencesKey("repeat_ms")
         val FOCUS_TIMEOUT = longPreferencesKey("focus_timeout_ms")
         val HOLD = longPreferencesKey("hold_ms")
     }

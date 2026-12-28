@@ -45,6 +45,9 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
         Setting("Pause between shots", t.cooldownMs / 1000f, 0.5f..30f, 0.5f, { "%.1f s".format(it) }) {
             save(c.copy(trigger = t.copy(cooldownMs = (it * 1000).toLong())))
         }
+        Setting("Another photo while the moment lasts", t.repeatMs / 1000f, 0f..30f, 1f, { if (it == 0f) "never" else "after ${it.toInt()} s" }) {
+            save(c.copy(trigger = t.copy(repeatMs = (it * 1000).toLong())))
+        }
         Setting("Smoothing", t.smoothingMs.toFloat(), 0f..1000f, 50f, { "${it.toInt()} ms" }) {
             save(c.copy(trigger = t.copy(smoothingMs = it.toLong())))
         }
@@ -55,7 +58,7 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
         Title("Detectors")
         val custom = c.mode == Mode.CUSTOM
         if (!custom) Text("People and pets: each of these can fire alone. Choose Custom mix on Home to weigh all detectors.")
-        Signal.entries.filter { custom || it in setOf(Signal.FACE, Signal.PEOPLE, Signal.POSE, Signal.PET) }.forEach { signal ->
+        Signal.entries.filter { custom || it in EpicConfig.PEOPLE_AND_PETS_SIGNALS }.forEach { signal ->
             val on = signal !in c.disabled
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(signal.label(), Modifier.weight(1f))

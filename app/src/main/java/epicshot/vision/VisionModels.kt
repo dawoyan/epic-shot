@@ -15,6 +15,7 @@ import epicshot.core.detect.BodyPoint
 import epicshot.core.detect.Box
 import epicshot.core.detect.FaceReading
 import epicshot.core.detect.SeenObject
+import epicshot.core.detect.funnyFace
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -50,7 +51,7 @@ class ObjectFinder(context: Context) : AutoCloseable {
     override fun close() = task.close()
 }
 
-data class SeenFace(val reading: FaceReading, val facing: Float, val centerX: Float, val centerY: Float)
+data class SeenFace(val reading: FaceReading, val facing: Float, val centerX: Float, val centerY: Float, val shape: String)
 
 /**
  * Reads smiles and eyes. The model only finds faces that fill a good part of its picture, so
@@ -115,12 +116,15 @@ class FaceFinder(private val context: Context) : AutoCloseable {
         val shapes = faceBlendshapes().orElse(emptyList())
         return faceLandmarks().zip(shapes).map { (points, shape) ->
             val value = shape.associate { it.categoryName() to it.score() }
+            val facing = facing(points)
             fun both(name: String) = ((value["${name}Left"] ?: 0f) + (value["${name}Right"] ?: 0f)) / 2
             SeenFace(
-                FaceReading(smile = both("mouthSmile"), eyesOpen = 1 - both("eyeBlink"), mouthOpen = value["jawOpen"] ?: 0f),
-                facing(points),
+                FaceReading(smile = both("mouthSmile"), eyesOpen = 1 - both("eyeBlink"), mouthOpen = value["jawOpen"] ?: 0f, funny = funnyFace(value, facing)),
+                facing,
                 area.left + points.map { it.x() }.average().toFloat() * area.width,
                 area.top + points.map { it.y() }.average().toFloat() * area.height,
+                value.entries.filter { it.key != "_neutral" && it.value >= 0.15f }.sortedByDescending { it.value }.take(8)
+                    .joinToString(" ") { "${it.key}=%.2f".format(java.util.Locale.ROOT, it.value) },
             )
         }
     }

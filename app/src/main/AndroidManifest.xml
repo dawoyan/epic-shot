@@ -16,6 +16,8 @@
     <uses-feature android:name="android.hardware.camera.any" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- To read the Gemma model that several apps share in Documents/Shared -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- Libraries may ask for network access. Without it, no picture can leave the phone. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
@@ -58,6 +60,26 @@
             android:name="epicshot.service.EpicService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+
+        <!-- Its own process, so that running out of memory cannot stop the camera -->
+        <service
+            android:name="epicshot.gemma.GemmaService"
+            android:exported="false"
+            android:process=":gemma" />
+
+        <!-- For Gemma on the graphics chip -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.reports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/report_paths" />
+        </provider>
 
         <receiver
             android:name=".CameraBroadcastReceiver"

@@ -5,6 +5,7 @@ import android.net.Uri
 import epicshot.core.log.TriggerRecord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -21,6 +22,9 @@ class TriggerLog(private val context: Context, private val scope: CoroutineScope
     private val _records = MutableStateFlow<List<TriggerRecord>>(emptyList())
     val records = _records.asStateFlow()
 
+    /** Every new record, for the event log. */
+    val added = MutableSharedFlow<TriggerRecord>(extraBufferCapacity = 16)
+
     init {
         scope.launch(Dispatchers.IO) {
             fileLock.withLock {
@@ -33,6 +37,7 @@ class TriggerLog(private val context: Context, private val scope: CoroutineScope
 
     fun add(record: TriggerRecord) {
         _records.update { (listOf(record) + it).take(MAX_IN_MEMORY) }
+        added.tryEmit(record)
         scope.launch(Dispatchers.IO) {
             fileLock.withLock { file.appendText(record.toCsv() + "\n") }
         }

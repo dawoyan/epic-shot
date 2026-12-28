@@ -51,6 +51,7 @@ fun LogScreen(session: EpicSession, modifier: Modifier) {
             Button({ export.launch("epic-shot-log.csv") }, enabled = records.isNotEmpty()) { Text("Export CSV") }
             OutlinedButton({ askClear = true }, enabled = records.isNotEmpty()) { Text("Clear") }
         }
+        DiagnosticsButtons(session)
         if (records.isEmpty()) Text("No triggers yet.", Modifier.padding(top = 24.dp))
         LazyColumn { items(records) { RecordRow(it); HorizontalDivider() } }
     }
