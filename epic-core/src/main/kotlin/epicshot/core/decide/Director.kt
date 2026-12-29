@@ -136,11 +136,13 @@ class Director(config: DirectorConfig) {
      */
     private fun judged(found: Map<Signal, Float>, gemma: Float?): Map<Signal, Float> {
         val known = tasteScore
-        // A picture like the disliked ones holds everything back, a smile too.
+        // A picture like the disliked ones holds everything back, a smile a little.
         val brake = known?.let(Taste::brake) ?: 1f
         val result = found.mapValuesTo(mutableMapOf()) { (signal, value) ->
             // A sleeping pet or a group that stays as it is needs one photo. A new smile may still fire.
-            if (sameAsLastShot && (signal == Signal.PET || signal == Signal.PEOPLE)) 0f else value * brake
+            if (sameAsLastShot && (signal == Signal.PET || signal == Signal.PEOPLE)) 0f
+            // A clear smile must survive.
+            else value * if (signal == Signal.FACE) maxOf(brake, Taste.LEAST_SMILE) else brake
         }
         if (Signal.GEMMA in config.active && gemma != null) result[Signal.GEMMA] = if (sameAsLastShot) 0f else gemma * brake
         if (Signal.TASTE in config.active && known != null) result[Signal.TASTE] = if (sameAsLastShot) 0f else Taste.signal(known)

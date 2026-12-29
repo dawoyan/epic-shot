@@ -3,6 +3,7 @@ package epicshot.core
 import epicshot.core.decide.Director
 import epicshot.core.decide.DirectorConfig
 import epicshot.core.decide.Observation
+import epicshot.core.decide.Recent
 import epicshot.core.decide.Step
 import epicshot.core.detect.Box
 import epicshot.core.detect.PetScorer
@@ -187,5 +188,34 @@ class DirectorTest {
         val s = Session().run(30_000, seen(0f))
         assertEquals(1, s.fires.size)
         assertEquals(2, s.run(3000, seen(1f)).fires.size)
+    }
+
+    @Test fun aClearSmileSurvivesDislikedPictures() {
+        val bad = Look(floatArrayOf(1f, 0f), null)
+        val good = Look(floatArrayOf(0f, 1f), null)
+        val taste = Taste(List(5) { good }, List(20) { bad })
+        val smile = { t: Long -> Observation(t, mapOf(Signal.FACE to 1f, Signal.POSE to 1f), bad) }
+        val s = Session(directorConfig(), taste = taste)
+        val d = s.director
+        d.onObservation(smile(100), 150, taste)
+        val signals = d.onFrame(200, true).signals
+        assertEquals(Taste.LEAST_SMILE, signals[Signal.FACE]!!, 1e-4f)
+        assertTrue("never below half", Taste.LEAST_SMILE >= 0.5f)
+        s.run(3000) { Observation(it, mapOf(Signal.FACE to 0f), bad) }.run(2000, smile)
+        assertEquals("still a photo with Normal", 1, s.fires.size)
+        // A pet or a group may be held back completely.
+        d.onObservation(Observation(100_000, mapOf(Signal.PEOPLE to 1f), bad), 100_050, taste)
+        assertTrue(d.onFrame(100_100, true).signals[Signal.PEOPLE]!! < 0.2f)
+    }
+
+    @Test fun onlyTheLastSecondsAreRemembered() {
+        val recent = Recent<Long>()
+        var made = 0
+        for (t in 0L..600_000 step 100) recent.offer(t) { made++; t }
+        val kept = recent.last(600_000)
+        assertTrue("${kept.size}", kept.size in 9..12)
+        assertTrue(kept.all { 600_000 - it.first <= 5000 })
+        assertTrue("about two per second", made in 1150..1300)
+        assertTrue(recent.last(610_000).isEmpty())
     }
 }

@@ -71,6 +71,12 @@ class Look(val scene: FloatArray, val pose: FloatArray?) {
     }
 }
 
+/** Why a picture is disliked. Only what is wrong with the moment itself may hold back similar ones. */
+enum class DislikeReason(val teaches: Boolean) { BAD_MOMENT(true), BAD_LOOK(true), WRONG_TIMING(false), BAD_PICTURE(false) }
+
+/** How often the taste score would have said the same as the user. */
+data class Agreement(val same: Int, val of: Int) { val percent get() = same * 100 / of }
+
 /** What the user likes, learned from rated pictures: a new one is judged by the rated ones it resembles most. */
 class Taste(private val liked: List<Look>, private val disliked: List<Look>) {
     val ready get() = liked.size + disliked.size >= MIN_RATINGS && liked.size >= MIN_EACH && disliked.size >= MIN_EACH
@@ -83,12 +89,25 @@ class Taste(private val liked: List<Look>, private val disliked: List<Look>) {
         return ((yes + DOUBT / 2) / (yes + no + DOUBT)).toFloat()
     }
 
+    /** Judges every rated picture by all the others. Null while there are too few ratings. This only informs. */
+    fun agreement(): Agreement? {
+        if (liked.size + disliked.size < MIN_FOR_AGREEMENT) return null
+        val yes = liked.mapNotNull { Taste(liked - it, disliked).score(it) }.map { it > 0.5f }
+        val no = disliked.mapNotNull { Taste(liked, disliked - it).score(it) }.map { it < 0.5f }
+        val all = yes + no
+        return if (all.isEmpty()) null else Agreement(all.count { it }, all.size)
+    }
+
     /** Only close resemblance counts, so many vaguely similar pictures cannot outvote it. */
     private fun weight(a: Look, b: Look) = a.similarity(b).toDouble().pow(6)
 
     companion object {
         const val MIN_RATINGS = 10
         const val MIN_EACH = 3
+        // Start values
+        const val MIN_FOR_AGREEMENT = 50
+        /** Disliked pictures may lower a smile this far. A full smile then still fires with "Normal". */
+        const val LEAST_SMILE = 0.6f
         private const val DOUBT = 0.5
 
         /** As a signal that can fire: a clear like only. */

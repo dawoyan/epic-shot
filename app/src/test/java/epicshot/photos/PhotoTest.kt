@@ -1,6 +1,7 @@
 package epicshot.photos
 
 import epicshot.core.log.Outcome
+import epicshot.core.taste.DislikeReason
 import epicshot.core.taste.Look
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -49,4 +50,26 @@ class PhotoTest {
     }
 
     @Test fun damagedFilesAreSkipped() = assertNull(photoFromJson(1, "{"))
+
+    @Test fun dislikeReasonsDecideWhatTeaches() {
+        fun teaches(rating: Int, reason: DislikeReason?) =
+            photoFromJson(1, Photo(1, "Smile", rating, look, dislike = reason).toJson())!!.also { assertEquals(reason, it.dislike) }.teaches
+        assertTrue(teaches(1, null))
+        assertTrue("as before", teaches(-1, null))
+        assertTrue(teaches(-1, DislikeReason.BAD_MOMENT))
+        assertTrue(teaches(-1, DislikeReason.BAD_LOOK))
+        assertFalse(teaches(-1, DislikeReason.WRONG_TIMING))
+        assertFalse(teaches(-1, DislikeReason.BAD_PICTURE))
+        assertFalse("not rated", teaches(0, null))
+        assertFalse("no fingerprint", Photo(1, "Smile", 1).teaches)
+    }
+
+    @Test fun wantedMomentsKeepTheirPicturesUntilOneIsChosen() {
+        val back = photoFromJson(1, Photo(1, "x", wanted = true, note = "why", candidates = listOf(Candidate(null, look), Candidate(null, null))).toJson())!!
+        assertTrue(back.wanted)
+        assertEquals("why", back.note)
+        assertArrayEquals(look.scene, back.candidates[0].look!!.scene, 0f)
+        assertNull(back.candidates[1].look)
+        assertFalse(back.teaches)
+    }
 }

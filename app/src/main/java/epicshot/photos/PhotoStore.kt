@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import epicshot.core.log.Outcome
+import epicshot.core.taste.DislikeReason
 import epicshot.core.taste.Look
 import epicshot.core.taste.Taste
 import kotlinx.coroutines.CoroutineScope
@@ -82,8 +83,35 @@ class PhotoStore(context: Context, private val scope: CoroutineScope) {
         _photos.value.firstOrNull { it.id == id }?.let(::write) ?: files(id).forEach(File::delete)
     }
 
-    fun rate(id: Long, rating: Int) {
-        change { list -> list.map { if (it.id == id) it.copy(rating = rating) else it } }
+    /** The last seconds as small JPEG pictures, for the user to choose from. */
+    fun addWanted(id: Long, pictures: List<Pair<ByteArray, Look?>>, note: String) {
+        scope.launch(Dispatchers.IO) {
+            lock.withLock {
+                val stored = pictures.mapIndexedNotNull { i, (jpeg, look) ->
+                    runCatching { candidate(id, i).apply { writeBytes(jpeg) } }.getOrNull()?.let { Candidate(it, look) }
+                }
+                val photo = Photo(id, "Chosen by you", wanted = true, candidates = stored, note = note)
+                change { listOf(photo) + it }
+                update(id) { it }
+                tidy()
+            }
+        }
+    }
+
+    /** The user has found the wanted moment. */
+    fun choose(id: Long, chosen: Candidate) {
+        scope.launch(Dispatchers.IO) {
+            lock.withLock {
+                val photo = _photos.value.firstOrNull { it.id == id && chosen in it.candidates } ?: return@withLock
+                if (chosen.file?.renameTo(decided(id)) != true) return@withLock
+                update(id) { it.copy(picture = decided(id), look = chosen.look, rating = 1, candidates = emptyList()) }
+                photo.candidates.forEach { it.file?.delete() }
+            }
+        }
+    }
+
+    fun rate(id: Long, rating: Int, dislike: DislikeReason? = null) {
+        change { list -> list.map { if (it.id == id) it.copy(rating = rating, dislike = dislike) else it } }
         scope.launch(Dispatchers.IO) { lock.withLock { update(id) { it } } }
     }
 
@@ -115,18 +143,19 @@ class PhotoStore(context: Context, private val scope: CoroutineScope) {
 
     private fun decided(id: Long) = File(folder, "$id.jpg")
     private fun fired(id: Long) = File(folder, "$id-fired.jpg")
-    private fun pictures(id: Long) = listOf(decided(id), fired(id))
-    private fun files(id: Long) = pictures(id) + File(folder, "$id.json")
+    private fun candidate(id: Long, i: Int) = File(folder, "$id-$i.jpg")
+    private fun files(id: Long) = folder.listFiles { f -> f.name.startsWith("$id.") || f.name.startsWith("$id-") }.orEmpty().toList()
+    private fun pictures(id: Long) = files(id).filter { it.extension == "jpg" }
 
     private fun change(block: (List<Photo>) -> List<Photo>) {
         _photos.update(block)
         val all = _photos.value
-        taste = Taste(all.filter { it.rating > 0 }.mapNotNull { it.look }, all.filter { it.rating < 0 }.mapNotNull { it.look })
+        taste = all.filter { it.teaches }.let { t -> Taste(t.filter { it.rating > 0 }.mapNotNull { it.look }, t.filter { it.rating < 0 }.mapNotNull { it.look }) }
     }
 
     /** Keeps the newest pictures. A rating outlives its picture, an unrated one goes completely. */
     private fun tidy() {
-        val old = _photos.value.filter { it.picture != null }.drop(MAX_PICTURES)
+        val old = _photos.value.filter { it.visible }.drop(MAX_PICTURES)
         if (old.isEmpty()) return
         val ids = old.map { it.id }.toSet()
         old.forEach { (if (it.rating == 0) files(it.id) else pictures(it.id)).forEach(File::delete) }
@@ -137,7 +166,11 @@ class PhotoStore(context: Context, private val scope: CoroutineScope) {
 
     private fun read(file: File): Photo? {
         val id = file.nameWithoutExtension.toLongOrNull() ?: return null
-        return photoFromJson(id, file.readText())?.copy(picture = decided(id).takeIf { it.exists() }, fired = fired(id).takeIf { it.exists() })
+        val photo = photoFromJson(id, file.readText()) ?: return null
+        return photo.copy(
+            picture = decided(id).takeIf { it.exists() }, fired = fired(id).takeIf { it.exists() },
+            candidates = photo.candidates.mapIndexed { i, c -> Candidate(candidate(id, i).takeIf { it.exists() }, c.look) }.filter { it.file != null },
+        )
     }
 
     private companion object {

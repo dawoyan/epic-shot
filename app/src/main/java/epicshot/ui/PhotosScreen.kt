@@ -2,15 +2,19 @@ package epicshot.ui
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -35,11 +39,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import epicshot.core.log.Outcome
+import epicshot.core.taste.Agreement
+import epicshot.core.taste.DislikeReason
 import epicshot.core.taste.Taste
 import epicshot.photos.Photo
 import epicshot.photos.photoLabel
 import epicshot.service.EpicSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -55,22 +62,32 @@ fun PhotosScreen(session: EpicSession, modifier: Modifier) {
     var askDelete by remember { mutableStateOf(false) }
     // The pictures that the open question is about. One taken meanwhile is not deleted unseen.
     var askClean by remember { mutableStateOf<List<Photo>?>(null) }
-    val withPicture = photos.filter { it.picture != null }
+    // Rated just now: they stay in view, so that a reason can be added or a slip corrected.
+    var justRated by remember { mutableStateOf(emptySet<Long>()) }
+    val withPicture = photos.filter { it.visible }
     val notLiked = withPicture.filter { it.rating <= 0 }
-    val liked = photos.count { it.rating > 0 }
-    val disliked = photos.count { it.rating < 0 }
+    val liked = photos.count { it.rating > 0 && it.teaches }
+    val disliked = photos.count { it.rating < 0 && it.teaches }
+    val agreement by produceState<Agreement?>(null, photos) {
+        // Waits a moment, as several pictures are often rated in a row.
+        delay(500)
+        value = withContext(Dispatchers.Default) { session.photos.taste.agreement() }
+    }
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text(learningText(liked, disliked), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
+        agreement?.let {
+            Text("The app would have agreed with ${it.percent} % of your ${it.of} ratings.", style = MaterialTheme.typography.bodyMedium)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("New" to 0, "Liked" to 1, "Disliked" to -1).map { (name, r) -> name to withPicture.count { it.rating == r } }.forEachIndexed { i, (name, n) ->
-                FilterChip(filter == i, { filter = i }, { Text("$name $n") })
+                FilterChip(filter == i, { filter = i; justRated = emptySet() }, { Text("$name $n") })
             }
         }
         if (notLiked.isNotEmpty()) OutlinedButton({ askClean = notLiked }, Modifier.padding(bottom = 8.dp)) {
             Text("🧹 Keep only liked, delete ${notLiked.size}")
         }
-        val shown = withPicture.filter { it.rating == listOf(0, 1, -1)[filter] }
+        val shown = withPicture.filter { it.rating == listOf(0, 1, -1)[filter] || it.id in justRated }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (shown.isEmpty()) item {
                 Text(
@@ -82,7 +99,7 @@ fun PhotosScreen(session: EpicSession, modifier: Modifier) {
                     Modifier.padding(top = 24.dp),
                 )
             }
-            items(shown, key = { it.id }) { PhotoCard(session, it) }
+            items(shown, key = { it.id }) { PhotoCard(session, it) { justRated = justRated + it.id } }
             if (photos.isNotEmpty()) item {
                 TextButton({ askDelete = true }, Modifier.padding(bottom = 16.dp)) { Text("Delete all and forget what was learned") }
             }
@@ -126,7 +143,9 @@ private fun learningText(liked: Int, disliked: Int): String {
 private val TIME = DateTimeFormatter.ofPattern("d MMM HH:mm:ss")
 
 @Composable
-private fun PhotoCard(session: EpicSession, photo: Photo) {
+private fun PhotoCard(session: EpicSession, photo: Photo, onRate: () -> Unit) {
+    if (photo.candidates.isNotEmpty()) return WantedCard(session, photo, onRate)
+    fun rate(rating: Int, reason: DislikeReason? = null) { onRate(); session.photos.rate(photo.id, rating, reason) }
     Card(Modifier.fillMaxWidth()) {
         if (photo.fired == null) Picture(photo.picture, "Picture of the moment", Modifier.fillMaxWidth())
         else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -144,7 +163,7 @@ private fun PhotoCard(session: EpicSession, photo: Photo) {
             }
         }
         Text(
-            photo.result.photoLabel(), Modifier.padding(start = 12.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall,
+            if (photo.wanted) "You wanted this" else photo.result.photoLabel(), Modifier.padding(start = 12.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall,
             color = if (photo.result in FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         )
         val notes = listOfNotNull(
@@ -157,9 +176,47 @@ private fun PhotoCard(session: EpicSession, photo: Photo) {
                 TIME.format(Instant.ofEpochMilli(photo.id).atZone(ZoneId.systemDefault())) + "\n" + photo.reason,
                 Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
             )
-            FilterChip(photo.rating > 0, { session.photos.rate(photo.id, if (photo.rating > 0) 0 else 1) }, { Text("👍 Like") })
-            FilterChip(photo.rating < 0, { session.photos.rate(photo.id, if (photo.rating < 0) 0 else -1) }, { Text("👎") }, Modifier.padding(start = 8.dp))
+            FilterChip(photo.rating > 0, { rate(if (photo.rating > 0) 0 else 1) }, { Text("👍 Like") })
+            FilterChip(photo.rating < 0, { rate(if (photo.rating < 0) 0 else -1) }, { Text("👎") }, Modifier.padding(start = 8.dp))
             TextButton({ session.photos.delete(photo.id) }) { Text("🗑") }
+        }
+        if (photo.rating < 0) {
+            Text("Why? You can leave this out.", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodySmall)
+            FlowRow(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DislikeReason.entries.forEach { reason ->
+                    FilterChip(photo.dislike == reason, { rate(-1, reason.takeIf { it != photo.dislike }) }, { Text(reason.label()) })
+                }
+            }
+        }
+    }
+}
+
+private fun DislikeReason.label() = when (this) {
+    DislikeReason.BAD_MOMENT -> "Bad moment"
+    DislikeReason.BAD_LOOK -> "Bad pose or face"
+    DislikeReason.WRONG_TIMING -> "Wrong timing"
+    DislikeReason.BAD_PICTURE -> "Just a bad picture"
+}
+
+/** After "I wanted this": the last seconds, to find the right moment. */
+@Composable
+private fun WantedCard(session: EpicSession, photo: Photo, onChoose: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Which one did you want?", style = MaterialTheme.typography.titleSmall)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(photo.candidates) { c ->
+                    Picture(c.file, "Choose this one", Modifier.width(160.dp).clickable { onChoose(); session.photos.choose(photo.id, c) })
+                }
+            }
+            Text(
+                "Tap the right moment. It counts as liked, and the others are deleted.\n" + photo.note.lineSequence().first(),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(TIME.format(Instant.ofEpochMilli(photo.id).atZone(ZoneId.systemDefault())), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton({ session.photos.delete(photo.id) }) { Text("🗑 None of them") }
+            }
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import epicshot.core.detect.Signal
 import epicshot.core.status.Fix
 import epicshot.core.trigger.TriggerState
+import epicshot.service.EpicService
 import epicshot.service.EpicSession
 import epicshot.service.RunState
 import epicshot.service.Sample
@@ -61,6 +63,8 @@ fun LiveScreen(session: EpicSession, phone: PhoneState, modifier: Modifier, onFi
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CameraPreview(session, c.sonyView)
+        val context = LocalContext.current
+        Button({ EpicService.want(context) }, Modifier.fillMaxWidth()) { Text("I wanted this") }
         StatusCard(session, phone, onFix)
         Text(
             "Dashed frame: what the Sony sees. Match it in Settings. " + if (state.frontCamera == false) "Back camera." else "Front camera.",

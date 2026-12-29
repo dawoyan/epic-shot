@@ -16,6 +16,7 @@ import android.util.Log
 import android.util.Size
 import android.view.OrientationEventListener
 import android.view.Surface
+import android.widget.Toast
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -32,6 +33,7 @@ import androidx.lifecycle.lifecycleScope
 import epicshot.core.decide.Director
 import epicshot.core.decide.ModelPace
 import epicshot.core.decide.Observation
+import epicshot.core.decide.Recent
 import epicshot.core.decide.Step
 import epicshot.core.decide.USUAL_SHUTTER_MS
 import epicshot.core.decide.freshest
@@ -43,7 +45,9 @@ import epicshot.core.log.TriggerRecord
 import epicshot.core.remote.FocusWish
 import epicshot.core.remote.RemoteStatus
 import epicshot.core.remote.keepFocus
+import epicshot.core.taste.Look
 import epicshot.core.trigger.FrameThrottle
+import epicshot.core.trigger.TriggerState
 import epicshot.core.trigger.analysisFps
 import epicshot.gemma.GemmaJudge
 import epicshot.settings.EpicConfig
@@ -51,6 +55,7 @@ import epicshot.ui.EpicActivity
 import epicshot.ui.label
 import epicshot.vision.SceneAnalyzer
 import epicshot.vision.SceneReader
+import epicshot.vision.toJpeg
 import epicshot.vision.toLumaFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -68,7 +73,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.staacks.alpharemote.R
+import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /**
  * Watches the phone camera and fires. Stop only pauses the analysis: the service stays in the
@@ -135,6 +142,7 @@ class EpicService : LifecycleService() {
             // The file access was given while the session was already running.
             ACTION_GEMMA -> if (session.state.value.run == RunState.RUNNING) judge.connect() else if (session.state.value.run == RunState.OFF) stopSelf()
             ACTION_STOP -> stop()
+            ACTION_WANT -> { want(); if (session.state.value.run == RunState.OFF) stopSelf() }
             else -> close()
         }
         return START_NOT_STICKY
@@ -204,6 +212,7 @@ class EpicService : LifecycleService() {
         analysis = null
         pipeline = null
         director = null
+        recent.clear()
         sceneAnalyzer?.close()
         sceneAnalyzer = null
         if (wakeLock.isHeld) wakeLock.release()
@@ -224,10 +233,46 @@ class EpicService : LifecycleService() {
         }
         val nice = pipeline?.config?.nice == true
         val view = reading.view ?: return
+        recent.offer(reading.timeMs) { view.toJpeg(SMALL_SIDE, 80) to reading.look }
         val state = session.state.value
         // Views without people only matter when the user asked for them.
         val worthAsking = (reading.seen.isNotEmpty() || nice) && !director.sameAsLastShot
         if (worthAsking && state.thermalStatus < 2 && !state.batteryLow) judge.offer(view, reading.look, nice)
+    }
+
+    /** Small pictures of the last seconds. They stay in memory unless the user asks for them. */
+    private val recent = Recent<Pair<ByteArray, Look?>>()
+
+    /** "I wanted this": keeps the last seconds to choose from. Never fires the Sony. */
+    private fun want() {
+        val now = SystemClock.elapsedRealtime()
+        val pictures = recent.last(now)
+        val config = session.config.value
+        if (session.state.value.run != RunState.RUNNING || pictures.isEmpty() || config == null) {
+            Toast.makeText(this, "No pictures from the last seconds yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val samples = session.samples.value.filter { now - it.timeMs <= Recent.SPAN_MS }
+        val states = samples.map { it.decision.state }.distinct().joinToString(", then ") {
+            when (it) {
+                TriggerState.WARMUP -> "getting ready"
+                TriggerState.ARMED -> "ready"
+                TriggerState.COOLDOWN -> "in the pause after a photo"
+                TriggerState.WAITING_FOR_LOW -> "waiting for the last moment to end"
+            }
+        }
+        val best = samples.maxOfOrNull { it.decision.projected } ?: 0f
+        val note = "The trigger was $states. Best score %.2f, needed %.2f. Sony: ${session.remote.status.value.label()}${if (config.dryRun) ", dry run" else ""}."
+            .format(Locale.ROOT, best, config.trigger.highThreshold) +
+            pictures.joinToString("") { (time, _) ->
+                val s = samples.minByOrNull { abs(it.timeMs - time) }
+                "\n%.1f s: ".format(Locale.ROOT, (time - now) / 1000f) + if (s == null) "?" else
+                    "${s.decision.state} %.2f ".format(Locale.ROOT, s.decision.projected) +
+                        s.signals.entries.joinToString(" ") { "${it.key}=%.2f".format(Locale.ROOT, it.value) } + " sees[${s.seen}]"
+            }
+        session.events.add("I wanted this. ${note.lineSequence().first()}")
+        session.photos.addWanted(session.newTriggerId(), pictures.map { it.second }, note)
+        Toast.makeText(this, "Kept. Choose the right picture in Photos.", Toast.LENGTH_SHORT).show()
     }
 
     private fun close() {
@@ -422,6 +467,7 @@ class EpicService : LifecycleService() {
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(if (state.run == RunState.RUNNING) action("Stop", ACTION_STOP, 1) else action("Start", ACTION_START, 2))
+            .apply { if (state.run == RunState.RUNNING) addAction(action("I wanted this", ACTION_WANT, 4)) }
             .addAction(action("Close", ACTION_CLOSE, 3))
             .build()
     }
@@ -437,6 +483,8 @@ class EpicService : LifecycleService() {
         const val ACTION_START = "epicshot.START"
         const val ACTION_STOP = "epicshot.STOP"
         const val ACTION_GEMMA = "epicshot.GEMMA"
+        const val ACTION_WANT = "epicshot.WANT"
+        private const val SMALL_SIDE = 480
         const val ACTION_CLOSE = "epicshot.CLOSE"
 
         private fun intent(context: Context, action: String) = Intent(context, EpicService::class.java).setAction(action)
@@ -444,6 +492,7 @@ class EpicService : LifecycleService() {
         /** Call while the app is visible. */
         fun start(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_START))
         fun connectGemma(context: Context) { context.startService(intent(context, ACTION_GEMMA)) }
+        fun want(context: Context) { context.startService(intent(context, ACTION_WANT)) }
         fun stop(context: Context) { context.startService(intent(context, ACTION_STOP)) }
     }
 }

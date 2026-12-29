@@ -2,6 +2,8 @@ package epicshot.core
 
 import epicshot.core.detect.Box
 import epicshot.core.detect.FaceReading
+import epicshot.core.taste.Agreement
+import epicshot.core.taste.DislikeReason
 import epicshot.core.taste.Look
 import epicshot.core.taste.Taste
 import org.junit.Assert.assertEquals
@@ -55,5 +57,20 @@ class TasteTest {
         val p = Look.pose(null, FaceReading(0.8f, 1f), 1f, 0.5f, 0.5f, Box.centered(1f), 1.33f)!!
         assertEquals(20, p.size)
         assertEquals(0.8f, p[14])
+    }
+
+    @Test fun agreementLeavesEachPictureOut() {
+        assertNull("too few", Taste(List(25) { armsUp() }, List(24) { armsDown() }).agreement())
+        assertEquals(Agreement(50, 50), Taste(List(25) { armsUp() }, List(25) { armsDown() }).agreement())
+        // One that is unlike all others would only agree with itself.
+        val odd = Taste(List(45) { armsUp() } + Look(beach, null), List(4) { armsDown() }).agreement()!!
+        assertEquals(50, odd.of)
+        val opposite = Taste(List(24) { armsUp() } + armsDown(), List(25) { armsDown() }).agreement()!!
+        assertEquals("the one that contradicts the others", Agreement(49, 50), opposite)
+        assertEquals(98, opposite.percent)
+    }
+
+    @Test fun onlyTheMomentItselfTeaches() {
+        assertEquals(listOf(DislikeReason.BAD_MOMENT, DislikeReason.BAD_LOOK), DislikeReason.entries.filter { it.teaches })
     }
 }
