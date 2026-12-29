@@ -29,7 +29,7 @@ The models are from Google MediaPipe (Apache 2.0) and run on the phone. The app 
 
 Epic Shot can also ask Gemma 4 E2B about the scene. It opens the model file that other apps on the phone share, `Documents/Shared/gemma-4-e2b.litertlm`, and only reads it. Android's "All files access" is needed for that.
 
-The fast detectors never wait for Gemma, because a smile is over before it answers. Its yes is one more signal that can fire, for moments the other detectors do not know. An answer that took more than 6 seconds does not fire. Gemma runs in its own process, only when someone is in the picture, and pauses while the phone is hot or its battery low. It needs several GB of memory while running.
+The fast detectors never wait for Gemma, because a smile is over before it answers. Its yes is one more signal that can fire, for moments the other detectors do not know. An answer that took more than 10 seconds does not fire. Gemma runs in its own process, only when someone is in the picture, and pauses while the phone is hot or its battery low. It needs several GB of memory while running.
 
 ## Why no photo?
 
@@ -106,9 +106,9 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 - **Start** needs the app to be open. After that, Stop and Start also work from the notification, until you press Close.
 - It cannot tell a child from an adult, or which way a pet looks.
 - A moment that lasts gives another photo after 20 seconds in Normal (*Another photo while the moment lasts*).
-- Gemma was only tested on an emulator's processor, where an answer took 8 to 9 seconds. Its speed on a phone's graphics chip is not known yet.
+- On an emulator's processor, a Gemma answer takes about 4 seconds. Its speed on a phone's graphics chip has not been measured yet.
 - "People together" sees two people in front of each other as close together. Hugs have not been tested with photos.
-- Views without people or animals, such as sunsets, are not recognised.
+- Views without people or animals, such as sunsets, only count while **Nice pose or view** is on.
 - Small, distant faces are not found. In the test, a face of about 40 pixels in a 1280x960 picture still worked.
 - In Custom mix, wind in trees and moving shadows count as motion.
 - When the phone gets hot, the app analyses fewer frames.
