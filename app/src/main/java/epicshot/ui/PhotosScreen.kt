@@ -16,6 +16,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,21 +50,32 @@ fun PhotosScreen(session: EpicSession, modifier: Modifier) {
     val photos by session.photos.photos.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var askDelete by remember { mutableStateOf(false) }
+    // The pictures that the open question is about. One taken meanwhile is not deleted unseen.
+    var askClean by remember { mutableStateOf<List<Photo>?>(null) }
+    val withPicture = photos.filter { it.picture != null }
+    val notLiked = withPicture.filter { it.rating <= 0 }
     val liked = photos.count { it.rating > 0 }
     val disliked = photos.count { it.rating < 0 }
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text(learningText(liked, disliked), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("New" to photos.count { it.rating == 0 }, "Liked" to liked, "Disliked" to disliked).forEachIndexed { i, (name, n) ->
+            listOf("New" to 0, "Liked" to 1, "Disliked" to -1).map { (name, r) -> name to withPicture.count { it.rating == r } }.forEachIndexed { i, (name, n) ->
                 FilterChip(filter == i, { filter = i }, { Text("$name $n") })
             }
         }
-        val shown = photos.filter { it.picture != null && it.rating == listOf(0, 1, -1)[filter] }
+        if (notLiked.isNotEmpty()) OutlinedButton({ askClean = notLiked }, Modifier.padding(bottom = 8.dp)) {
+            Text("🧹 Keep only liked, delete ${notLiked.size}")
+        }
+        val shown = withPicture.filter { it.rating == listOf(0, 1, -1)[filter] }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (shown.isEmpty()) item {
                 Text(
-                    if (filter == 0) "Nothing to rate. Each trigger puts the phone's picture here, in a dry run too." else "None yet.",
+                    when {
+                        filter == 0 -> "Nothing to rate. Each trigger puts the phone's picture here, in a dry run too."
+                        filter == 2 && disliked > 0 -> "The pictures are deleted. The app still remembers what you did not like."
+                        else -> "None yet."
+                    },
                     Modifier.padding(top = 24.dp),
                 )
             }
@@ -72,6 +84,23 @@ fun PhotosScreen(session: EpicSession, modifier: Modifier) {
                 TextButton({ askDelete = true }, Modifier.padding(bottom = 16.dp)) { Text("Delete all and forget what was learned") }
             }
         }
+    }
+    askClean?.let { asked ->
+        val unrated = asked.count { it.rating == 0 }
+        AlertDialog(
+            onDismissRequest = { askClean = null },
+            title = { Text("Keep only liked pictures?") },
+            text = {
+                Text(
+                    "This deletes ${asked.size - unrated} disliked and $unrated not yet rated. It cannot be undone. " +
+                        "The app still remembers what you did not like. The Sony's photos are not touched."
+                )
+            },
+            confirmButton = {
+                TextButton({ askClean = null; session.photos.deleteUnlessLiked(asked.map { it.id }.toSet()) }) { Text("Delete ${asked.size}") }
+            },
+            dismissButton = { TextButton({ askClean = null }) { Text("Cancel") } },
+        )
     }
     if (askDelete) AlertDialog(
         onDismissRequest = { askDelete = false },

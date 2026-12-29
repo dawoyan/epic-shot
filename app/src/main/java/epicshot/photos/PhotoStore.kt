@@ -73,6 +73,20 @@ class PhotoStore(context: Context, private val scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) { lock.withLock { files(id).forEach { it.delete() } } }
     }
 
+    /**
+     * Deletes the pictures with these [ids], except those that are liked by now. What was learned
+     * from a disliked one stays, only its picture goes.
+     */
+    fun deleteUnlessLiked(ids: Set<Long>) {
+        scope.launch(Dispatchers.IO) {
+            lock.withLock {
+                val gone = _photos.value.filter { it.id in ids && it.rating <= 0 }.associate { it.id to it.rating }
+                change { list -> list.mapNotNull { if (it.id !in gone) it else if (gone[it.id] == 0) null else it.copy(picture = null) } }
+                gone.forEach { (id, rating) -> if (rating == 0) files(id).forEach(File::delete) else File(folder, "$id.jpg").delete() }
+            }
+        }
+    }
+
     suspend fun deleteAll() = withContext(Dispatchers.IO) {
         lock.withLock {
             folder.listFiles()?.forEach { it.delete() }
