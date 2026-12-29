@@ -40,7 +40,9 @@ import epicshot.core.detect.MotionDetector
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
+import epicshot.core.remote.FocusWish
 import epicshot.core.remote.RemoteStatus
+import epicshot.core.remote.keepFocus
 import epicshot.core.trigger.FrameThrottle
 import epicshot.core.trigger.analysisFps
 import epicshot.gemma.GemmaJudge
@@ -55,6 +57,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -163,6 +166,8 @@ class EpicService : LifecycleService() {
                     scene.enabled = config.activeSignals
                     scene.sonyFrame = Box.centered(config.sonyView)
                     val director = director?.apply { configure(config.director) } ?: Director(config.director).also { director = it }
+                    // Not only with the next frame, which may never come.
+                    if (!mayHoldFocus(config)) focusWanted.value = false
                     pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector(), scene, director)
                 }
             }
@@ -178,6 +183,8 @@ class EpicService : LifecycleService() {
                 }
             }
             launch { watchCamera() }
+            focusWanted.value = false
+            launch { keepFocus(session.remote, focusWanted) }
             launch {
                 session.config.filterNotNull().map { Signal.GEMMA in it.activeSignals }.distinctUntilChanged().collect { on ->
                     if (on) judge.connect() else judge.disconnect()
@@ -207,7 +214,7 @@ class EpicService : LifecycleService() {
     private fun onPicture(reading: SceneReader.Reading) {
         val director = director ?: return
         val now = SystemClock.elapsedRealtime()
-        director.onObservation(Observation(reading.timeMs, reading.signals, reading.look, reading.pet), now, session.photos.taste)
+        director.onObservation(Observation(reading.timeMs, reading.signals, reading.look, reading.pet, reading.subject), now, session.photos.taste)
         val pace = director.pace
         session.state.update {
             it.copy(
@@ -281,7 +288,9 @@ class EpicService : LifecycleService() {
     private suspend fun watchCamera() {
         while (true) {
             delay(1000)
-            if (SystemClock.elapsedRealtime() - lastFrameMs > STALL_MS) {
+            val silentMs = SystemClock.elapsedRealtime() - lastFrameMs
+            if (silentMs > FocusWish.GONE_MS) focusWanted.value = false
+            if (silentMs > STALL_MS) {
                 session.state.update { it.copy(cameraProblem = "No picture from the phone camera, trying again") }
                 session.events.add("Phone camera: no frames, opening again")
                 bindCamera()
@@ -292,6 +301,14 @@ class EpicService : LifecycleService() {
     }
 
     private val throttle = FrameThrottle()
+
+    /** Whether the Sony should hold its focus now. */
+    private val focusWanted = MutableStateFlow(false)
+
+    private fun mayHoldFocus(config: EpicConfig): Boolean {
+        val state = session.state.value
+        return config.focusInAdvance && !config.dryRun && state.thermalStatus < 2 && !state.batteryLow
+    }
 
     /** Runs on the analysis thread. */
     private fun analyze(image: ImageProxy) = image.use {
@@ -307,7 +324,9 @@ class EpicService : LifecycleService() {
         val step = current.director.onFrame(
             now, ready = dryRun || session.remote.status.value is RemoteStatus.Ready, busy = session.firing,
             gemma = judge.signal(now, reading?.look), extra = current.motion.analyze(image.toLumaFrame(now)),
+            mayHoldFocus = mayHoldFocus(current.config),
         )
+        focusWanted.value = step.holdFocus
         session.addSample(
             Sample(now, step.signals, step.score, step.decision, reading?.seen.orEmpty(), reading?.facesOutside ?: 0), reading?.faces.orEmpty(),
         )
@@ -334,6 +353,7 @@ class EpicService : LifecycleService() {
                     outcome = session.fire(step.decision.projected, parts, id) { fired = async { pictureOfNow(current.scene) } }
                 }
             } finally {
+                focusWanted.value = false
                 current.director.onOutcome(outcome, reading?.look, reading?.pet)
             }
             if (outcome == Outcome.SHOT || outcome == Outcome.WOULD_TRIGGER)

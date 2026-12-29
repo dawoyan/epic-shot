@@ -116,10 +116,11 @@ class EpicSession private constructor(context: Context) {
     suspend fun fire(score: Float, parts: Map<Signal, Float>, id: Long = newTriggerId(), onShutter: () -> Unit = {}): Outcome {
         val now = System.currentTimeMillis()
         firing = true
-        val result = try { remote.fire((config.value ?: EpicConfig()).fire, onShutter) } finally { firing = false }
+        val report = try { remote.fire((config.value ?: EpicConfig()).fire, onShutter) } finally { firing = false }
+        val result = report.result
         val shot = result as? FireResult.Shot
         val outcome = result.toOutcome()
-        log.add(TriggerRecord(now, score, parts, outcome, shot?.focusMs, shot?.shutterMs, id))
+        log.add(TriggerRecord(now, score, parts, outcome, shot?.focusMs, shot?.shutterMs, id, report.heldMs))
         state.update {
             it.copy(
                 triggers = it.triggers + if (shot != null) 1 else 0,

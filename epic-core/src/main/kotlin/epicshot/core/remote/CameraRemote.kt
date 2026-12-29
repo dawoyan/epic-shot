@@ -36,16 +36,32 @@ sealed interface FireResult {
     data object Busy : FireResult
 }
 
+class FireReport(
+    val result: FireResult,
+    /** How long the focus was held in advance, or null when it was not. */
+    val heldMs: Long? = null,
+)
+
 interface CameraRemote {
     val status: StateFlow<RemoteStatus>
     /** [onShutter] is called at the moment the camera reports the shutter, before the buttons are released. */
-    suspend fun fire(options: FireOptions, onShutter: () -> Unit = {}): FireResult
+    suspend fun fire(options: FireOptions, onShutter: () -> Unit = {}): FireReport
+
+    /**
+     * Presses the shutter half and keeps it. Call it again and again while the focus is wanted: it
+     * does nothing while all is well, and focuses again when that is due.
+     */
+    suspend fun holdFocus()
+    /** Releases what [holdFocus] pressed. Does nothing otherwise. */
+    suspend fun releaseFocus()
 }
 
 /** The few raw actions the fire sequence needs. The real one calls alpharemote. */
 interface RemotePort {
     val status: StateFlow<RemoteStatus>
     fun triggerOnFocus(holdMs: Long)
-    /** Drops whatever is pending and releases all buttons. */
+    fun pressHalf()
+    fun releaseHalf()
+    /** Drops whatever is pending and releases its buttons. Does not release a plain half press. */
     fun stop()
 }

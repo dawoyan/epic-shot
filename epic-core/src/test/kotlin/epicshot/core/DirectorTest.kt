@@ -23,7 +23,10 @@ private val ACTIVE = setOf(Signal.FACE, Signal.PEOPLE, Signal.PET, Signal.GEMMA,
 fun directorConfig(trigger: TriggerConfig = Amount.NORMAL.trigger) = DirectorConfig(trigger, ACTIVE, BestOfScorer(ACTIVE))
 
 /** Runs a session at 10 frames per second with a pretend clock. */
-class Session(config: DirectorConfig = directorConfig(), private val modelMs: Long = 100, private val taste: Taste = Taste(emptyList(), emptyList())) {
+class Session(config: DirectorConfig = directorConfig(), private val modelMs: Long = 100, private val taste: Taste = Taste(emptyList(), emptyList()),
+    private val mayHoldFocus: Boolean = false,
+) {
+    var holding = false
     val director = Director(config)
     var now = 0L
     var ready = true
@@ -44,7 +47,8 @@ class Session(config: DirectorConfig = directorConfig(), private val modelMs: Lo
             pending?.takeIf { now >= it.first }?.let { director.onObservation(it.second, now, taste); pending = null }
             if (pending == null) seen(now)?.let { pending = now + modelMs to it }
             answer?.takeIf { now >= it.first }?.let { answer = null; director.onOutcome(outcome, it.second.look, it.second.pet) }
-            val step: Step = director.onFrame(now, ready, gemma = gemma)
+            val step: Step = director.onFrame(now, ready, gemma = gemma, mayHoldFocus = mayHoldFocus)
+            holding = step.holdFocus
             if (step.reportNotReady) reports += now
             if (step.fire) {
                 check(answer == null) { "two sequences at once" }

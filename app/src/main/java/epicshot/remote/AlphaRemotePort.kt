@@ -32,11 +32,15 @@ class AlphaRemotePort(private val context: Context, scope: CoroutineScope) : Rem
     override fun triggerOnFocus(holdMs: Long) =
         send(CameraActionPreset.TRIGGER_ON_FOCUS, if (holdMs > 0) holdMs / 1000f else null)
 
+    override fun pressHalf() = send(CameraActionPreset.SHUTTER_HALF, null, up = false)
+
+    override fun releaseHalf() = send(CameraActionPreset.SHUTTER_HALF, null, down = false)
+
     override fun stop() = send(CameraActionPreset.STOP, null)
 
-    private fun send(preset: CameraActionPreset, hold: Float?) {
+    private fun send(preset: CameraActionPreset, hold: Float?, down: Boolean = true, up: Boolean = true) {
         try {
-            AlphaRemoteService.sendCameraAction(context, CameraAction(false, null, hold, null, preset))
+            AlphaRemoteService.sendCameraAction(context, CameraAction(false, null, hold, null, preset), down, up)
         } catch (e: IllegalStateException) {
             // Android refused to start the service. The sequence reports this as a missing focus or shutter.
             Log.e("epicshot", "Command not sent", e)

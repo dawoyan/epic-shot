@@ -36,6 +36,7 @@ import epicshot.service.EpicService
 import epicshot.service.EpicSession
 import epicshot.service.RunState
 import epicshot.service.label
+import epicshot.settings.EpicConfig
 import epicshot.settings.Mode
 import kotlinx.coroutines.launch
 
@@ -186,6 +187,32 @@ fun HomeScreen(
                         else "A moment that lasts gives another one after ${seconds(maxOf(c.trigger.repeatMs, c.trigger.cooldownMs))}.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val hold = c.fire.holdMs
+                fun save(ms: Long) { session.scope.launch { session.settings.save(c.copy(fire = c.fire.copy(holdMs = ms))) } }
+                Text("Photos per moment", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(hold == 0L, { save(0) }, { Text("One") })
+                    FilterChip(hold == EpicConfig.BURST_MS, { save(EpicConfig.BURST_MS) }, { Text("Burst") })
+                    if (hold != 0L && hold != EpicConfig.BURST_MS) FilterChip(true, {}, { Text("Custom, $hold ms") })
+                }
+                Text("Burst needs the Sony's drive mode set to continuous shooting.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Focus in advance", style = MaterialTheme.typography.titleMedium)
+                    Text("Test with your camera", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "Keeps the Sony's shutter half pressed while a person or a pet is in the dashed frame, so the photo comes sooner. Uses more of its battery.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(c.focusInAdvance, { on -> session.scope.launch { session.settings.save(c.copy(focusInAdvance = on)) } })
             }
         }
         Choice(

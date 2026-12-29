@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
+import epicshot.core.log.medianShutterMs
 import epicshot.service.EpicSession
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -53,6 +54,12 @@ fun LogScreen(session: EpicSession, modifier: Modifier) {
         }
         DiagnosticsButtons(session)
         if (records.isEmpty()) Text("No triggers yet.", Modifier.padding(top = 24.dp))
+        val medians = listOf(false to "without focus in advance", true to "with focus in advance")
+            .mapNotNull { (held, name) -> medianShutterMs(records, held)?.let { "$it ms $name" } }
+        if (medians.isNotEmpty()) Text(
+            "Usual time from the command to the shutter: ${medians.joinToString()}.",
+            Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium,
+        )
         LazyColumn { items(records) { RecordRow(it); HorizontalDivider() } }
     }
     if (askClear) AlertDialog(
@@ -77,6 +84,7 @@ fun RecordRow(record: TriggerRecord) {
             if (record.parts.isEmpty()) "Test shot" else "Score %.2f".format(record.score),
             record.firedBy.joinToString { it.label() }.ifEmpty { null },
             record.focusMs?.let { "focus $it ms" },
+            record.focusHeldMs?.let { "focus held %.1f s before".format(it / 1000f) },
             record.shutterMs?.let { "shutter $it ms" },
         )
         Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)

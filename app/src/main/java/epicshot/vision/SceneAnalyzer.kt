@@ -36,6 +36,8 @@ class SceneReader(private val context: Context) : AutoCloseable {
         val look: Look? = null,
         /** Where the best pet is, in shares of that part. */
         val pet: Box? = null,
+        /** A person or a pet is in that part. */
+        val subject: Boolean = false,
     )
 
     private var objects: ObjectFinder? = null
@@ -101,6 +103,7 @@ class SceneReader(private val context: Context) : AutoCloseable {
                 fun y(v: Float) = (v - sonyFrame.top) / sonyFrame.height
                 Box(x(it.left), y(it.top), x(it.right), y(it.bottom))
             },
+            sonyFaces.isNotEmpty() || found.any { (it.name == PERSON || it.name in PETS) && sonyFrame.contains(it.box.centerX, it.box.centerY) },
         )
     }
 

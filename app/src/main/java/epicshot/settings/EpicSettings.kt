@@ -38,6 +38,8 @@ data class EpicConfig(
     val fps: Int = 12,
     val trigger: TriggerConfig = TriggerConfig(),
     val fire: FireOptions = FireOptions(),
+    /** Keep the Sony focused while somebody is in view. */
+    val focusInAdvance: Boolean = false,
     val weights: Map<Signal, Float> = DEFAULT_WEIGHTS,
     val disabled: Set<Signal> = OFF_AT_FIRST,
 ) {
@@ -57,6 +59,8 @@ data class EpicConfig(
     val director get() = DirectorConfig(trigger, activeSignals, scorer, waitForModels = mode == Mode.PEOPLE_AND_PETS)
 
     companion object {
+        /** How long the shutter is held for "Burst". Start value. */
+        const val BURST_MS = 600L
         /** Its limits are only estimates, so it takes photos of speaking people too. */
         val OFF_AT_FIRST = setOf(Signal.FUNNY)
         val DEFAULT_WEIGHTS = mapOf(
@@ -118,6 +122,7 @@ class EpicSettings(context: Context) {
                 focusTimeoutMs = p[FOCUS_TIMEOUT] ?: d.fire.focusTimeoutMs,
                 holdMs = p[HOLD] ?: d.fire.holdMs,
             ),
+            focusInAdvance = p[FOCUS_IN_ADVANCE] ?: d.focusInAdvance,
             weights = Signal.entries.associateWith { p[weightKey(it)] ?: d.weights[it] ?: 0f },
             disabled = Signal.entries.filterTo(mutableSetOf()) { !(p[enabledKey(it)] ?: (it !in d.disabled)) },
         )
@@ -140,6 +145,7 @@ class EpicSettings(context: Context) {
             p[REPEAT] = c.trigger.repeatMs
             p[FOCUS_TIMEOUT] = c.fire.focusTimeoutMs
             p[HOLD] = c.fire.holdMs
+            p[FOCUS_IN_ADVANCE] = c.focusInAdvance
             Signal.entries.forEach {
                 p[weightKey(it)] = c.weights[it] ?: 0f
                 p[enabledKey(it)] = it !in c.disabled
@@ -166,5 +172,6 @@ class EpicSettings(context: Context) {
         val REPEAT = longPreferencesKey("repeat_ms")
         val FOCUS_TIMEOUT = longPreferencesKey("focus_timeout_ms")
         val HOLD = longPreferencesKey("hold_ms")
+        val FOCUS_IN_ADVANCE = booleanPreferencesKey("focus_in_advance")
     }
 }

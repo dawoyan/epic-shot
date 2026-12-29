@@ -3,6 +3,7 @@ package epicshot.core.decide
 import epicshot.core.detect.Box
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
+import epicshot.core.remote.FocusWish
 import epicshot.core.score.Score
 import epicshot.core.score.Scorer
 import epicshot.core.taste.Look
@@ -29,6 +30,8 @@ class Observation(
     val look: Look? = null,
     /** Where the pet is, in shares of the Sony's view. */
     val pet: Box? = null,
+    /** A person or a pet is in the Sony's view. */
+    val subject: Boolean = false,
 )
 
 class Step(
@@ -39,6 +42,8 @@ class Step(
     val fire: Boolean,
     /** A moment passes because the Sony is not ready. True at most once in a while. */
     val reportNotReady: Boolean = false,
+    /** The Sony should hold its focus. */
+    val holdFocus: Boolean = false,
 )
 
 /**
@@ -53,6 +58,8 @@ class Director(config: DirectorConfig) {
     private var latest: Observation? = null
     private var last = Step(emptyMap(), Score(0f, emptyMap()), Decision(0f, 0f, false, TriggerState.WARMUP), false)
     private var firing = false
+    private val focusWish = FocusWish()
+    private var holdFocus = false
     private var reportedNotReadyMs: Long? = null
 
     private class Shot(val look: Look?, val pet: Box?)
@@ -101,12 +108,18 @@ class Director(config: DirectorConfig) {
     /**
      * Call for every frame. [ready] says whether the Sony would obey, always true in a dry run.
      * [busy] is true while someone else uses it, such as a test shot. [gemma] is its recent answer as a signal. [extra] are signals that do not come from the models.
+     * [mayHoldFocus] is false when that is switched off or not a good idea now.
      */
-    @Synchronized fun onFrame(nowMs: Long, ready: Boolean, busy: Boolean = false, gemma: Float? = null, extra: Map<Signal, Float> = emptyMap()): Step {
+    @Synchronized fun onFrame(
+        nowMs: Long, ready: Boolean, busy: Boolean = false, gemma: Float? = null,
+        extra: Map<Signal, Float> = emptyMap(), mayHoldFocus: Boolean = false,
+    ): Step {
         val seen = latest?.takeIf { nowMs - it.timeMs <= pace.ageLimitMs }
+        // Not touched during a sequence, which needs the held button and releases it itself.
+        if (!firing) holdFocus = focusWish.update(nowMs, mayHoldFocus, seen?.subject == true, last.decision.state == TriggerState.ARMED)
         // While the models lag behind there is no news. Taking that for "nobody smiles" would end the moment.
         if (seen == null && config.waitForModels)
-            return Step(last.signals, last.score, last.decision.copy(fire = false), fire = false).also { last = it }
+            return Step(last.signals, last.score, last.decision.copy(fire = false), fire = false, holdFocus = holdFocus).also { last = it }
 
         val signals = judged((seen?.signals.orEmpty() + extra).filterKeys { it in config.active }, gemma)
         val score = config.scorer.score(signals)
@@ -114,7 +127,7 @@ class Director(config: DirectorConfig) {
         if (decision.fire) firing = true
         val missed = decision.wanted && !ready && !firing && reportedNotReadyMs.let { it == null || nowMs - it >= NOT_READY_EVERY_MS }
         if (missed) reportedNotReadyMs = nowMs
-        return Step(signals, score, decision, decision.fire, missed).also { last = it }
+        return Step(signals, score, decision, decision.fire, missed, holdFocus).also { last = it }
     }
 
     /**

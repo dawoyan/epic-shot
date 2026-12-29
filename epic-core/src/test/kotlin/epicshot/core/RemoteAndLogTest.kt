@@ -24,46 +24,47 @@ import org.junit.Test
 class RemoteAndLogTest {
     private fun TestScope.setup() = FakeRemotePort(this).let { it to SequencedCameraRemote(it) { currentTime } }
     private val options = FireOptions()
+    private suspend fun SequencedCameraRemote.shoot(options: FireOptions) = fire(options).result
 
     @Test fun reportsShotWithTimes() = runTest {
         val (port, remote) = setup()
-        assertEquals(FireResult.Shot(150, 210), remote.fire(options))
+        assertEquals(FireResult.Shot(150, 210), remote.shoot(options))
         assertEquals(0, port.stops)
-        assertEquals(FireResult.Shot(150, 210), remote.fire(options.copy(holdMs = 200)))
+        assertEquals(FireResult.Shot(150, 210), remote.shoot(options.copy(holdMs = 200)))
         assertFalse((port.status.value as RemoteStatus.Ready).buttonsHeld)
     }
 
     @Test fun manualFocusReleasesTheButtons() = runTest {
         val (port, remote) = setup()
         port.manualFocus = true
-        assertEquals(FireResult.NoFocus, remote.fire(options))
+        assertEquals(FireResult.NoFocus, remote.shoot(options))
         assertEquals(1, port.stops)
         assertFalse((port.status.value as RemoteStatus.Ready).buttonsHeld)
         port.manualFocus = false
-        assertEquals(FireResult.Shot(150, 210), remote.fire(options))
+        assertEquals(FireResult.Shot(150, 210), remote.shoot(options))
     }
 
     @Test fun missingShutterReport() = runTest {
         val (port, remote) = setup()
         port.shutterBlocked = true
-        assertEquals(FireResult.NoShutter, remote.fire(options))
+        assertEquals(FireResult.NoShutter, remote.shoot(options))
         assertEquals(1, port.stops)
     }
 
     @Test fun secondTriggerIsRefusedNotSent() = runTest {
         val (port, remote) = setup()
-        val first = async { remote.fire(options) }
+        val first = async { remote.shoot(options) }
         delay(50)
-        assertEquals(FireResult.Busy, remote.fire(options))
+        assertEquals(FireResult.Busy, remote.shoot(options))
         assertEquals(FireResult.Shot(150, 210), first.await())
         assertEquals(1, port.triggers)
     }
 
     @Test fun connectionProblems() = runTest {
         val (port, remote) = setup()
-        launch { delay(50); port.status.value = RemoteStatus.Disconnected }
-        assertEquals(FireResult.ConnectionLost, remote.fire(options))
-        assertEquals(FireResult.NotConnected, remote.fire(options))
+        launch { delay(50); port.disconnect() }
+        assertEquals(FireResult.ConnectionLost, remote.shoot(options))
+        assertEquals(FireResult.NotConnected, remote.shoot(options))
         assertEquals(1, port.triggers)
     }
 

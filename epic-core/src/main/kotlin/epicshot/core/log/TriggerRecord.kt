@@ -16,6 +16,8 @@ data class TriggerRecord(
     val shutterMs: Long? = null,
     /** Shared with the picture of this trigger. Null in old lines and when nothing was triggered. */
     val id: Long? = null,
+    /** How long the focus was held in advance. Null when it was not. */
+    val focusHeldMs: Long? = null,
 ) {
     /** The detectors that contributed noticeably, strongest first. */
     val firedBy: List<Signal> get() = parts.filterValues { it >= 0.05f }.entries.sortedByDescending { it.value }.map { it.key }
@@ -30,10 +32,11 @@ data class TriggerRecord(
         focusMs?.toString().orEmpty(),
         shutterMs?.toString().orEmpty(),
         id?.toString().orEmpty(),
+        focusHeldMs?.toString().orEmpty(),
     ).joinToString(",")
 
     companion object {
-        const val CSV_HEADER = "time_utc,epoch_ms,score,fired_by,parts,outcome,focus_ms,shutter_ms,trigger_id"
+        const val CSV_HEADER = "time_utc,epoch_ms,score,fired_by,parts,outcome,focus_ms,shutter_ms,trigger_id,focus_held_ms"
 
         private fun number(value: Float) = String.format(Locale.ROOT, "%.3f", value)
 
@@ -52,7 +55,12 @@ data class TriggerRecord(
                 shutterMs = f[7].toLongOrNull(),
                 // Later versions added these at the end.
                 id = f.getOrNull(8)?.toLongOrNull(),
+                focusHeldMs = f.getOrNull(9)?.toLongOrNull(),
             )
         }.getOrNull()
     }
 }
+
+/** Usual time from the command to the shutter report, of the shots with or without focus held in advance. */
+fun medianShutterMs(records: List<TriggerRecord>, held: Boolean): Long? =
+    records.filter { (it.focusHeldMs != null) == held }.mapNotNull { it.shutterMs }.sorted().let { it.getOrNull(it.size / 2) }
