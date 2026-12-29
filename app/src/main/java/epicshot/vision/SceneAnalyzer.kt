@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import epicshot.core.decide.PoseGate
 import epicshot.core.detect.Body
 import epicshot.core.detect.Box
 import epicshot.core.detect.GroupFace
@@ -16,10 +17,22 @@ import epicshot.core.detect.SmileScorer
 import epicshot.core.taste.Look
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import kotlin.math.abs
+
+class ModelTime {
+    @Volatile private var runs = 0
+    @Volatile private var totalUs = 0L
+    val count get() = runs
+    fun add(us: Long) { runs++; totalUs += us }
+    override fun toString() = "$runs runs, ${if (runs == 0) 0 else totalUs / runs / 1000} ms each"
+}
 
 /** Turns upright pictures into signals. Used from a single thread. */
 class SceneReader(private val context: Context) : AutoCloseable {
@@ -31,14 +44,19 @@ class SceneReader(private val context: Context) : AutoCloseable {
         val facesOutside: Int = 0,
         /** The raw expression of each face, for the diagnostics. */
         val faces: String = "",
-        /** The part of the picture that the Sony sees, and what it looks like. */
+        /** The part of the picture that the Sony sees. */
         val view: Bitmap? = null,
+        /** Posture, expression and place of the main person, for a [Look]. */
+        val pose: FloatArray? = null,
+        /** What [view] looks like. Null when it was not needed. */
         val look: Look? = null,
         /** Where the best pet is, in shares of that part. */
         val pet: Box? = null,
         /** A person or a pet is in that part. */
         val subject: Boolean = false,
-    )
+    ) {
+        fun with(look: Look?) = Reading(timeMs, signals, seen, facesOutside, faces, view, pose, look, pet, subject)
+    }
 
     private var objects: ObjectFinder? = null
     private var faces: FaceFinder? = null
@@ -47,9 +65,13 @@ class SceneReader(private val context: Context) : AutoCloseable {
     private val pets = PetScorer()
     private val smiles = SmileScorer()
     private val poses = PoseScorer()
+    private val poseGate = PoseGate()
     private val broken = mutableSetOf<String>()
 
-    fun read(picture: Bitmap, timeMs: Long, wanted: Set<Signal>, sonyFrame: Box): Reading {
+    /** How often each model ran and for how long in all, for the diagnostics. */
+    val times = ConcurrentHashMap<String, ModelTime>()
+
+    fun read(picture: Bitmap, timeMs: Long, wanted: Set<Signal>, sonyFrame: Box, needsLook: (Reading) -> Boolean = { true }): Reading {
         val signals = mutableMapOf<Signal, Float>()
         val found = if (wanted.any { it in NEED_OBJECTS }) attempt("Objects") {
             (objects ?: ObjectFinder(context).also { objects = it }).find(picture, timeMs)
@@ -70,33 +92,27 @@ class SceneReader(private val context: Context) : AutoCloseable {
             PeopleScorer.score(people, group, sonyFrame)
                 ?.let { signals[Signal.PEOPLE] = it }
         var inFrame = emptyList<Body>()
-        if (Signal.POSE in wanted) attempt("Pose") {
+        if (Signal.POSE in wanted && poseGate.shouldRun(timeMs, people.isNotEmpty() || allFaces.isNotEmpty())) attempt("Pose") {
             val aspect = picture.width.toFloat() / picture.height
-            val inView = (bodies ?: BodyFinder(context).also { bodies = it }).find(picture, timeMs)
-                .filter { sonyFrame.contains(it.centerX / aspect, it.centerY) }
+            val all = (bodies ?: BodyFinder(context).also { bodies = it }).find(picture, timeMs)
+            val inView = all.filter { sonyFrame.contains(it.centerX / aspect, it.centerY) }
             inFrame = inView
             poses.score(timeMs, inView)
         }?.let { signals[Signal.POSE] = it }
 
         val view = picture.part(sonyFrame)
-        val look = attempt("Look") {
-            val face = sonyFaces.minByOrNull { abs(it.centerX - sonyFrame.centerX) }
-            val body = inFrame.maxByOrNull { it.torso }
-            Look(
-                (embedder ?: SceneEmbedder(context).also { embedder = it }).embed(view),
-                Look.pose(
-                    body, face?.reading, face?.facing ?: 0f, face?.centerX ?: 0f, face?.centerY ?: 0f,
-                    sonyFrame, picture.width.toFloat() / picture.height,
-                ),
-            )
-        }
+        val face = sonyFaces.minByOrNull { abs(it.centerX - sonyFrame.centerX) }
+        val pose = Look.pose(
+            inFrame.maxByOrNull { it.torso }, face?.reading, face?.facing ?: 0f, face?.centerX ?: 0f, face?.centerY ?: 0f,
+            sonyFrame, picture.width.toFloat() / picture.height,
+        )
         val names = found.groupingBy { it.name }.eachCount().toMutableMap()
         if (allFaces.isNotEmpty()) names["face"] = allFaces.size
-        return Reading(
+        val reading = Reading(
             timeMs, signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name },
             allFaces.size - sonyFaces.size,
             allFaces.joinToString(" | ") { (if (it in sonyFaces) "" else "(outside) ") + it.shape },
-            view, look,
+            view, pose, null,
             pets.bestBox?.takeIf { Signal.PET in signals }?.let {
                 fun x(v: Float) = (v - sonyFrame.left) / sonyFrame.width
                 fun y(v: Float) = (v - sonyFrame.top) / sonyFrame.height
@@ -104,13 +120,20 @@ class SceneReader(private val context: Context) : AutoCloseable {
             },
             sonyFaces.isNotEmpty() || found.any { (it.name == PERSON || it.name in PETS) && sonyFrame.contains(it.box.centerX, it.box.centerY) },
         )
+        return if (needsLook(reading)) reading.with(look(view, pose)) else reading
+    }
+
+    /** The fingerprint of a picture that was read without one. Null when the model does not work. */
+    fun look(view: Bitmap, pose: FloatArray?): Look? = attempt("Fingerprint") {
+        Look((embedder ?: SceneEmbedder(context).also { embedder = it }).embed(view), pose)
     }
 
     /** One failing model must not stop the others. */
     private fun <T> attempt(name: String, block: () -> T?): T? {
         if (name in broken) return null
+        val start = System.nanoTime()
         return try {
-            block()
+            block().also { times.getOrPut(name, ::ModelTime).add((System.nanoTime() - start) / 1000) }
         } catch (e: RuntimeException) {
             Log.e("epicshot", "$name switched off", e)
             broken += name
@@ -135,6 +158,8 @@ class SceneReader(private val context: Context) : AutoCloseable {
 /** Runs the models on their own thread. Frames that arrive while it is busy are skipped. */
 class SceneAnalyzer(
     context: Context,
+    /** Whether a picture needs a fingerprint. Without one it can still be made later with [lookOf]. */
+    private val needsLook: (SceneReader.Reading) -> Boolean = { true },
     /** Gets each picture after it was read, on the model thread. */
     private val onPicture: (SceneReader.Reading) -> Unit = {},
 ) : AutoCloseable {
@@ -144,6 +169,7 @@ class SceneAnalyzer(
     private val executor = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
     private val reader = SceneReader(context)
+    val times: Map<String, ModelTime> get() = reader.times
 
     private val _readings = MutableStateFlow<SceneReader.Reading?>(null)
     /** What the models recognised last. */
@@ -161,7 +187,7 @@ class SceneAnalyzer(
                 try {
                     val upright = picture.upright(degrees)
                     val frame = sonyFrame
-                    val reading = reader.read(upright, timeMs, wanted, frame)
+                    val reading = reader.read(upright, timeMs, wanted, frame, needsLook)
                     _readings.value = reading
                     onPicture(reading)
                 } finally {
@@ -173,6 +199,17 @@ class SceneAnalyzer(
             busy.set(false)
         }
     }
+
+    /** The fingerprint of a picture that is stored after all. Null when the model fails or the session is over. */
+    suspend fun lookOf(view: Bitmap, pose: FloatArray?): Look? = suspendCancellableCoroutine { result ->
+        try {
+            executor.execute { result.resume(reader.look(view, pose)) }
+        } catch (_: RejectedExecutionException) {
+            result.resume(null)
+        }
+    }
+
+    suspend fun lookOf(reading: SceneReader.Reading): Look? = reading.look ?: reading.view?.let { lookOf(it, reading.pose) }
 
     override fun close() {
         executor.execute { reader.close() }

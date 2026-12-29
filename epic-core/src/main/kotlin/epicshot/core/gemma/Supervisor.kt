@@ -31,6 +31,8 @@ class Supervisor(
         private set
 
     @get:Synchronized val isOff get() = state == State.OFF
+    /** Waits for a question. */
+    @get:Synchronized val isFree get() = state == State.READY
     @get:Synchronized val isStopped get() = state == State.STOPPED
 
     /** At the start of a session, or when the user asks to try again. */

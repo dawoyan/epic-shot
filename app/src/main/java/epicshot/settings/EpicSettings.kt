@@ -33,7 +33,7 @@ data class EpicConfig(
     /** The signals that can fire. */
     val activeSignals: Set<Signal> get() = Signal.entries.filterTo(mutableSetOf()) { it !in disabled && (nice || it != Signal.TASTE) }
 
-    val director get() = DirectorConfig(trigger, activeSignals)
+    val director get() = DirectorConfig(trigger, activeSignals, nice)
 
     companion object {
         /** How long the shutter is held for "Burst". Start value. */

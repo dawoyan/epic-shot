@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.FileProvider
 import epicshot.core.log.TriggerRecord
+import epicshot.core.log.medianShutterMs
+import epicshot.core.taste.Taste
 import epicshot.gemma.SharedGemma
 import epicshot.service.EpicSession
 import epicshot.service.label
@@ -17,6 +19,7 @@ import org.staacks.alpharemote.BuildConfig
 import org.staacks.alpharemote.ui.settings.CompanionDeviceHelper
 import java.io.File
 import java.time.Instant
+import java.util.Locale
 
 /** A text report the user can send. It has no pictures, and Bluetooth addresses are masked. */
 object Diagnostics {
@@ -36,6 +39,22 @@ object Diagnostics {
                     "Sony: ${session.remote.status.value.label()}, pairings: ${runCatching { CompanionDeviceHelper.getAssociation(context).size }.getOrElse { it.toString() }}\n" +
                     "Ratings: ${session.photos.photos.value.groupingBy { it.rating }.eachCount()}\n" +
                     "Gemma: ${session.gemma.value}, ${SharedGemma.describe()}"
+            }
+            section("Performance") {
+                "Models: ${state.modelMs} ms per picture, ${"%.1f".format(Locale.ROOT, state.resultsPerSecond)} results per second, results count for ${state.ageLimitMs} ms, too slow: ${state.tooSlow}\n" +
+                    session.modelTimes.entries.joinToString("") { "${it.key}: ${it.value}\n" } +
+                    "Gemma restarts: ${state.gemmaRestarts}"
+            }
+            section("Results") {
+                val records = session.log.records.value
+                "Last ${records.size}: ${records.groupingBy { it.outcome }.eachCount()}\n" +
+                    "Median time to the shutter: ${medianShutterMs(records, held = false)} ms without focus in advance, ${medianShutterMs(records, held = true)} ms with it\n" +
+                    "Taste agreement: ${session.photos.taste.agreement()?.let { "${it.same} of ${it.of}" } ?: "fewer than ${Taste.MIN_FOR_AGREEMENT} ratings"}, " +
+                    "dislike reasons: ${session.photos.photos.value.filter { it.rating < 0 }.groupingBy { it.dislike }.eachCount()}"
+            }
+            section("I wanted this") {
+                session.photos.photos.value.filter { it.wanted }.take(20)
+                    .joinToString("\n") { "${Instant.ofEpochMilli(it.id)} ${if (it.candidates.isEmpty()) "chosen" else "not chosen yet"}. ${it.note}" }.ifEmpty { "none" }
             }
             section("Settings") { session.config.value.toString() }
             section("Permissions") {

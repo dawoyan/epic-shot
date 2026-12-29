@@ -17,6 +17,8 @@ import kotlin.math.hypot
 data class DirectorConfig(
     val trigger: TriggerConfig,
     val active: Set<Signal>,
+    /** Nice poses and views count without a smile. */
+    val nice: Boolean = false,
 )
 
 /** What the models found in one picture. */
@@ -62,6 +64,7 @@ class Director(config: DirectorConfig) {
     private class Shot(val look: Look?, val pet: Box?)
     private var lastShot: Shot? = null
     private var differentSinceMs: Long? = null
+    private var lastLookMs: Long? = null
     private var tasteScore: Float? = null
 
     /** True while the picture still looks like the last one that was photographed. */
@@ -80,6 +83,26 @@ class Director(config: DirectorConfig) {
         tasteScore = seen.look?.let(taste::score)
         compare(seen)
     }
+
+    /**
+     * Whether a picture with these [signals] needs a fingerprint. That model costs time, so it only
+     * runs when its result can change something. [gemmaFree] means that Gemma could be asked about
+     * this picture, [gemmaSaidYes] that her last answer still counts.
+     */
+    @Synchronized fun needsLook(timeMs: Long, signals: Map<Signal, Float>, taste: Taste, gemmaFree: Boolean, gemmaSaidYes: Boolean): Boolean {
+        val strongest = signals.filterKeys { it in config.active }.maxOfOrNull { it.value } ?: 0f
+        val lingering = maxOf(signals[Signal.PET] ?: 0f, signals[Signal.PEOPLE] ?: 0f)
+        val needed = gemmaSaidYes ||
+            // After a photo, only to notice that the scene has changed.
+            gemmaFree && (!sameAsLastShot || lastLookMs.let { it == null || timeMs - it >= COMPARE_EVERY_MS }) ||
+            taste.ready && (config.nice || strongest >= WORTH_JUDGING) ||
+            lastShot?.look != null && lingering >= WORTH_JUDGING
+        if (needed) lastLookMs = timeMs
+        return needed
+    }
+
+    /** Whether Gemma should be asked about a picture. [mayRun] is false when the phone is hot or its battery low. */
+    @Synchronized fun askGemma(anybodySeen: Boolean, mayRun: Boolean) = mayRun && (anybodySeen || config.nice) && !sameAsLastShot
 
     /** One picture that looks different can be a mistake of the models, so it has to last. */
     private fun compare(seen: Observation) {
@@ -164,6 +187,9 @@ class Director(config: DirectorConfig) {
         const val SAME_LOOK = 0.85f
         // Start values
         private const val DIFFERENT_MS = 1000L
+        private const val COMPARE_EVERY_MS = 500L
+        /** A weaker signal is far from firing, so neither taste nor the last shot matter for it. */
+        private const val WORTH_JUDGING = 0.2f
         private const val PET_MOVED = 0.25f
         const val NOT_READY_EVERY_MS = 30_000L
     }

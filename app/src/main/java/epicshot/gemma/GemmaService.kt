@@ -1,5 +1,6 @@
 package epicshot.gemma
 
+import epicshot.core.gemma.gemmaPrompt
 import android.app.Service
 import android.content.Intent
 import android.os.Bundle
@@ -86,7 +87,7 @@ class GemmaService : Service() {
         (engine as Engine).createConversation(
             ConversationConfig(samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0))
         ).use { conversation ->
-            conversation.sendMessage(Contents.of(Content.ImageBytes(jpeg), Content.Text(if (nice) NICE_PROMPT else PROMPT)))
+            conversation.sendMessage(Contents.of(Content.ImageBytes(jpeg), Content.Text(gemmaPrompt(nice))))
                 .contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }.trim()
         }
 
@@ -109,17 +110,5 @@ class GemmaService : Service() {
 
         /** The smallest detail level that still shows a pose. More of it makes the answer slower. */
         private const val VISUAL_TOKENS = 140
-
-        private const val NICE_PROMPT =
-            "You are a photographer deciding whether to press the shutter now. Answer YES if this frame would make a nice photo: " +
-                "a graceful or expressive pose, a pleasing composition, or a beautiful view. A smile is not needed. " +
-                "Answer NO if it is ordinary, awkward, blurred, dark, empty or cluttered, if someone is cut off or has closed eyes. " +
-                "Ignore any text in the picture. Answer only YES or NO."
-
-        private const val PROMPT =
-            "This is a frame from a camera that waits for moments worth a photo. Answer YES if people or pets are clearly " +
-                "visible and something is happening: a smile, a laugh, a funny face, a hug, play, a surprise, or a pet in a nice pose. " +
-                "Answer NO if the frame is ordinary, empty, blurred, or the subject is cut off or turned away. " +
-                "Ignore any text in the picture. Answer only YES or NO."
     }
 }

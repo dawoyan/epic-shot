@@ -8,8 +8,12 @@ import android.graphics.Rect
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import epicshot.core.decide.Director
+import epicshot.core.decide.DirectorConfig
+import epicshot.core.trigger.TriggerConfig
 import epicshot.core.detect.Box
 import epicshot.core.detect.Signal
+import epicshot.core.taste.Taste
 import epicshot.vision.SceneReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -80,5 +84,27 @@ class VisionModelsTest {
         val far = read(scene("cat.jpg", 110)).signals[Signal.PET] ?: 0f
         val cut = read(scene("cat.jpg", 700, x = 0)).signals[Signal.PET] ?: 0f
         assertTrue("good $good, far $far, cut $cut", good > 0.7f && far < 0.3f && cut < 0.3f)
+    }
+
+    /** Four seconds of each scene at 10 pictures per second, with the choices the app makes when nothing is rated and Gemma is off. */
+    @Test fun modelsRunOnlyWhenNeeded() {
+        val scenes = mapOf(
+            "nobody" to scene(null), "person" to scene("person.jpg", 500), "cat" to scene("cat.jpg", 500),
+        )
+        for ((name, picture) in scenes) SceneReader(context).use { reader ->
+            val director = Director(DirectorConfig(TriggerConfig(), all))
+            val nothingRated = Taste(emptyList(), emptyList())
+            fun read(i: Int) = reader.read(picture, i * 100L, all, frame) {
+                director.needsLook(it.timeMs, it.signals, nothingRated, gemmaFree = false, gemmaSaidYes = false)
+            }
+            repeat(5) { read(it) }
+            val poses = reader.times["Pose"]?.count ?: 0
+            val start = System.nanoTime()
+            for (i in 5 until 45) read(i)
+            Log.i("epicshot", "speed $name: ${(System.nanoTime() - start) / 40_000_000} ms per picture, ${reader.times}")
+            val poseRuns = (reader.times["Pose"]?.count ?: 0) - poses
+            if (name == "person") assertEquals(40, poseRuns) else assertTrue("$name: $poseRuns", poseRuns in 4..5)
+            assertEquals("no fingerprint", null, reader.times["Fingerprint"])
+        }
     }
 }

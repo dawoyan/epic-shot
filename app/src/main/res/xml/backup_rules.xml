@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logs tell when somebody was in front of the camera, so they stay on this phone. Pictures and
+     ratings are in the folder that Android never backs up. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="triggers.csv" />
+        <exclude domain="file" path="events.txt" />
+        <exclude domain="file" path="events-old.txt" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="triggers.csv" />
+        <exclude domain="file" path="events.txt" />
+        <exclude domain="file" path="events-old.txt" />
+    </device-transfer>
+</data-extraction-rules>

@@ -17,6 +17,7 @@ import epicshot.photos.PhotoStore
 import epicshot.remote.AlphaRemotePort
 import epicshot.settings.EpicConfig
 import epicshot.settings.EpicSettings
+import epicshot.vision.ModelTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,6 +73,8 @@ class EpicSession private constructor(context: Context) {
 
     val state = MutableStateFlow(SessionState())
     val samples = MutableStateFlow<List<Sample>>(emptyList())
+    /** Of the current or last session. */
+    @Volatile var modelTimes: Map<String, ModelTime> = emptyMap()
     /** Set by the live screen while it is visible. */
     val previewSurface = MutableStateFlow<Preview.SurfaceProvider?>(null)
 

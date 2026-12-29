@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.SystemClock
@@ -44,7 +45,6 @@ import epicshot.core.log.TriggerRecord
 import epicshot.core.remote.FocusWish
 import epicshot.core.remote.RemoteStatus
 import epicshot.core.remote.keepFocus
-import epicshot.core.taste.Look
 import epicshot.core.trigger.FrameThrottle
 import epicshot.core.trigger.TriggerState
 import epicshot.core.trigger.analysisFps
@@ -57,6 +57,7 @@ import epicshot.vision.SceneReader
 import epicshot.vision.toJpeg
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -69,6 +70,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.staacks.alpharemote.R
 import java.util.Locale
@@ -167,7 +169,7 @@ class EpicService : LifecycleService() {
             session.config.filterNotNull().first()
             launch {
                 session.config.filterNotNull().collect { config ->
-                    val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::onPicture).also { sceneAnalyzer = it }
+                    val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::needsLook, ::onPicture).also { sceneAnalyzer = it; session.modelTimes = it.times }
                     scene.enabled = config.activeSignals
                     scene.sonyFrame = Box.centered(config.sonyView)
                     val director = director?.apply { configure(config.director) } ?: Director(config.director).also { director = it }
@@ -228,17 +230,25 @@ class EpicService : LifecycleService() {
                 tooSlow = pace.tooSlow, gemmaRestarts = judge.restarts,
             )
         }
-        val nice = pipeline?.config?.nice == true
         val view = reading.view ?: return
-        recent.offer(reading.timeMs) { view.toJpeg(SMALL_SIDE, 80) to reading.look }
-        val state = session.state.value
-        // Views without people only matter when the user asked for them.
-        val worthAsking = (reading.seen.isNotEmpty() || nice) && !director.sameAsLastShot
-        if (worthAsking && state.thermalStatus < 2 && !state.batteryLow) judge.offer(view, reading.look, nice)
+        recent.offer(reading.timeMs) { Small(view.toJpeg(SMALL_SIDE, 80), reading.pose) }
+        if (director.askGemma(reading.seen.isNotEmpty(), gemmaMayRun())) judge.offer(view, reading.look, pipeline?.config?.nice == true)
+    }
+
+    private fun gemmaMayRun() = session.state.value.let { it.thermalStatus < 2 && !it.batteryLow }
+
+    /** On the model thread, before [onPicture]. */
+    private fun needsLook(reading: SceneReader.Reading): Boolean {
+        val director = director ?: return false
+        val now = SystemClock.elapsedRealtime()
+        val gemmaFree = judge.isFree(now) && gemmaMayRun() && (reading.seen.isNotEmpty() || pipeline?.config?.nice == true)
+        return director.needsLook(reading.timeMs, reading.signals, session.photos.taste, gemmaFree, judge.saidYes(now))
     }
 
     /** Small pictures of the last seconds. They stay in memory unless the user asks for them. */
-    private val recent = Recent<Pair<ByteArray, Look?>>()
+    private val recent = Recent<Small>()
+
+    private class Small(val jpeg: ByteArray, val pose: FloatArray?)
 
     /** "I wanted this": keeps the last seconds to choose from. Never fires the Sony. */
     private fun want() {
@@ -268,7 +278,15 @@ class EpicService : LifecycleService() {
                         s.signals.entries.joinToString(" ") { "${it.key}=%.2f".format(Locale.ROOT, it.value) } + " sees[${s.seen}]"
             }
         session.events.add("I wanted this. ${note.lineSequence().first()}")
-        session.photos.addWanted(session.newTriggerId(), pictures.map { it.second }, note)
+        val id = session.newTriggerId()
+        val scene = sceneAnalyzer
+        session.scope.launch {
+            val all = pictures.map { (_, small) ->
+                val view = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(small.jpeg, 0, small.jpeg.size) }
+                small.jpeg to scene?.lookOf(view, small.pose)
+            }
+            session.photos.addWanted(id, all, note)
+        }
         Toast.makeText(this, "Kept. Choose the right picture in Photos.", Toast.LENGTH_SHORT).show()
     }
 
@@ -380,7 +398,10 @@ class EpicService : LifecycleService() {
     private fun fire(current: Pipeline, step: Step, reading: SceneReader.Reading?) {
         val id = session.newTriggerId()
         val parts = step.score.parts
-        reading?.view?.let { session.photos.add(id, it, parts.keys.joinToString { signal -> signal.label() }, reading.look) }
+        val look = session.scope.async { reading?.let { current.scene.lookOf(it) } }
+        val added = reading?.view?.let { view ->
+            session.scope.launch { session.photos.add(id, view, parts.keys.joinToString { it.label() }, look.await()) }
+        }
         val dryRun = current.config.dryRun
         session.scope.launch {
             var outcome = Outcome.BUSY
@@ -396,12 +417,13 @@ class EpicService : LifecycleService() {
                 }
             } finally {
                 focusWanted.value = false
-                current.director.onOutcome(outcome, reading?.look, reading?.pet)
+                current.director.onOutcome(outcome, look.await(), reading?.pet)
             }
             if (outcome == Outcome.SHOT || outcome == Outcome.WOULD_TRIGGER)
                 judge.ignoreUntil(SystemClock.elapsedRealtime() + current.config.trigger.cooldownMs)
             val then = fired?.await()
-            session.photos.finish(id, outcome, then?.view, then?.look)
+            added?.join()
+            session.photos.finish(id, outcome, then?.view, then?.let { current.scene.lookOf(it) })
         }
     }
 

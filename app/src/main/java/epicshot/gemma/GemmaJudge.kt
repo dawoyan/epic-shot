@@ -194,10 +194,15 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
         verdict = null
     }
 
+    /** Whether [offer] would take a picture now. */
+    fun isFree(nowMs: Long) = service != null && supervisor.isFree && nowMs >= maxOf(nextAskMs, ignoreUntilMs)
+
+    fun saidYes(nowMs: Long) = verdict?.let { it.yes && nowMs - it.timeMs <= VERDICT_MS } == true
+
     /** From the model thread. Takes the picture only when Gemma is free. */
     fun offer(view: Bitmap, look: Look?, nice: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (service == null || now < maxOf(nextAskMs, ignoreUntilMs)) return
+        if (!isFree(now)) return
         val id = supervisor.ask(now) ?: return
         askedMs = now
         askedLook = look
