@@ -13,6 +13,7 @@ import epicshot.core.score.Score
 import epicshot.core.trigger.Decision
 import epicshot.diag.EventLog
 import epicshot.gemma.GemmaState
+import epicshot.photos.PhotoStore
 import epicshot.remote.AlphaRemotePort
 import epicshot.settings.EpicConfig
 import epicshot.settings.EpicSettings
@@ -59,6 +60,7 @@ class EpicSession private constructor(context: Context) {
     val remote: CameraRemote = SequencedCameraRemote(AlphaRemotePort(context, scope), SystemClock::elapsedRealtime)
     val log = TriggerLog(context, scope)
     val events = EventLog(context, scope)
+    val photos = PhotoStore(context, scope)
     val gemma = MutableStateFlow<GemmaState>(GemmaState.Off)
 
     val state = MutableStateFlow(SessionState())

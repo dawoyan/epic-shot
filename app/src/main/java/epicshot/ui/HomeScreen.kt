@@ -141,6 +141,27 @@ fun HomeScreen(
             else "The weighted score from Settings is high enough",
         ) { first -> session.scope.launch { session.settings.save(c.copy(mode = if (first) Mode.PEOPLE_AND_PETS else Mode.CUSTOM)) } }
         Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Nice pose or view", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when {
+                            !c.nice -> "Off. Turn it on to shoot without a smile, when Gemma likes the pose or the view."
+                            Signal.GEMMA !in c.activeSignals -> "Needs Gemma. Turn it on below."
+                            else -> "Gemma decides, no smile needed. Your likes on Photos teach it your taste."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(c.nice, { on ->
+                    session.scope.launch {
+                        // Without Gemma nobody would judge.
+                        session.settings.save(c.copy(nice = on, disabled = if (on) c.disabled - Signal.GEMMA else c.disabled))
+                    }
+                })
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val chosen = Amount.entries.firstOrNull {
                     it.trigger == c.trigger.copy(smoothingMs = it.trigger.smoothingMs, leadMs = it.trigger.leadMs)

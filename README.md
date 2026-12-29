@@ -4,7 +4,7 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.4.1:** tested in an Android 14 emulator with photos of a smiling person and a cat. Pairing and Test shot work with a real α7 III. So do automatic shots. In the first real session 19 of 25 triggers gave a photo, the other 6 got no focus.
+**State of 0.5.0:** tested in an Android 14 emulator with photos of a smiling person and a cat. Pairing and Test shot work with a real α7 III. So do automatic shots. In the first real session 19 of 25 triggers gave a photo, the other 6 got no focus.
 
 ## What it shoots
 
@@ -38,6 +38,17 @@ The card at the top of **Home** and **Live** says what prevents photos and what 
 ## How many photos
 
 **Fewer**, **Normal** or **More** on Home sets how clear a moment must be and how long to wait between photos. A moment only ends when its score stays low for 1.5 seconds, so a face that is lost for an instant does not start a new one. If the Sony finds no focus, the app tries once more while the moment lasts.
+
+## Nice poses and views, and your taste
+
+**Nice pose or view** on Home is off at first. When it is on, Gemma decides alone whether a pose or a view is worth a photo, with no smile needed. Its answer takes some seconds, so this suits poses that are held and views, not quick moments. The app does not shoot if the picture has changed since Gemma saw it, and it does not shoot the same pose or view twice in a row.
+
+At each trigger the phone keeps its own picture (the part the Sony should see, from the analysis stream, so smaller than a normal photo). On **Photos** you like or dislike it. After 10 ratings, with at least 3 of each kind, new pictures are compared with the rated ones by scene, posture and expression:
+
+- One that looks like your disliked pictures is held back, also when someone smiles.
+- One that looks like your liked pictures can trigger by itself while **Nice pose or view** is on.
+
+This compares pictures; Gemma itself is not retrained. Pictures and ratings stay in the app's private storage and are not backed up. The newest 300 pictures are kept, ratings longer.
 
 ## Place the phone
 

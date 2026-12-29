@@ -1,0 +1,119 @@
+package epicshot.ui
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.taste.Taste
+import epicshot.photos.Photo
+import epicshot.service.EpicSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** The phone's picture of each trigger, to like or dislike. */
+@Composable
+fun PhotosScreen(session: EpicSession, modifier: Modifier) {
+    val photos by session.photos.photos.collectAsStateWithLifecycle()
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var askDelete by remember { mutableStateOf(false) }
+    val liked = photos.count { it.rating > 0 }
+    val disliked = photos.count { it.rating < 0 }
+
+    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Text(learningText(liked, disliked), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("New" to photos.count { it.rating == 0 }, "Liked" to liked, "Disliked" to disliked).forEachIndexed { i, (name, n) ->
+                FilterChip(filter == i, { filter = i }, { Text("$name $n") })
+            }
+        }
+        val shown = photos.filter { it.picture != null && it.rating == listOf(0, 1, -1)[filter] }
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (shown.isEmpty()) item {
+                Text(
+                    if (filter == 0) "Nothing to rate. Each trigger puts the phone's picture here, in a dry run too." else "None yet.",
+                    Modifier.padding(top = 24.dp),
+                )
+            }
+            items(shown, key = { it.id }) { PhotoCard(session, it) }
+            if (photos.isNotEmpty()) item {
+                TextButton({ askDelete = true }, Modifier.padding(bottom = 16.dp)) { Text("Delete all and forget what was learned") }
+            }
+        }
+    }
+    if (askDelete) AlertDialog(
+        onDismissRequest = { askDelete = false },
+        text = { Text("Delete all pictures and ratings? This cannot be undone. The Sony's photos are not touched.") },
+        confirmButton = { TextButton({ askDelete = false; session.scope.launch { session.photos.deleteAll() } }) { Text("Delete") } },
+        dismissButton = { TextButton({ askDelete = false }) { Text("Cancel") } },
+    )
+}
+
+private fun learningText(liked: Int, disliked: Int): String {
+    val parts = listOfNotNull(
+        (Taste.MIN_EACH - liked).takeIf { it > 0 }?.let { "$it more liked" },
+        (Taste.MIN_EACH - disliked).takeIf { it > 0 }?.let { "$it more disliked" },
+        (Taste.MIN_RATINGS - liked - disliked).takeIf { it > 0 }?.let { "${Taste.MIN_RATINGS} in all" },
+    )
+    return if (parts.isEmpty()) "Your ratings now help to decide. Every new one adds to it."
+    else "Rate pictures so the app learns your taste. It starts after ${Taste.MIN_RATINGS} ratings. Still needed: ${parts.joinToString()}."
+}
+
+private val TIME = DateTimeFormatter.ofPattern("d MMM HH:mm:ss")
+
+@Composable
+private fun PhotoCard(session: EpicSession, photo: Photo) {
+    val image by produceState<ImageBitmap?>(null, photo.id) {
+        value = withContext(Dispatchers.IO) { photo.picture?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        val shown = image
+        if (shown == null) Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+        else Image(
+            shown, "Picture of the moment",
+            Modifier.fillMaxWidth().aspectRatio((shown.width.toFloat() / shown.height).coerceAtLeast(0.9f)),
+            contentScale = ContentScale.Fit,
+        )
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                TIME.format(Instant.ofEpochMilli(photo.id).atZone(ZoneId.systemDefault())) + "\n" + photo.reason,
+                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            )
+            FilterChip(photo.rating > 0, { session.photos.rate(photo.id, if (photo.rating > 0) 0 else 1) }, { Text("👍 Like") })
+            FilterChip(photo.rating < 0, { session.photos.rate(photo.id, if (photo.rating < 0) 0 else -1) }, { Text("👎") }, Modifier.padding(start = 8.dp))
+            TextButton({ session.photos.delete(photo.id) }) { Text("🗑") }
+        }
+    }
+}

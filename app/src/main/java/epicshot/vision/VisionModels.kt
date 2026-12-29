@@ -8,6 +8,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
+import com.google.mediapipe.tasks.vision.imageembedder.ImageEmbedder
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import epicshot.core.detect.Body
@@ -139,6 +140,19 @@ class FaceFinder(private val context: Context) : AutoCloseable {
         const val MAX_CUT_OUTS = 3
         const val MIN_CUT_OUT = 32
     }
+}
+
+/** A fingerprint of the picture: similar pictures get similar numbers. */
+class SceneEmbedder(context: Context) : AutoCloseable {
+    private val task = ImageEmbedder.createFromOptions(
+        context,
+        ImageEmbedder.ImageEmbedderOptions.builder().setBaseOptions(model("image_embedder.tflite")).setL2Normalize(true).build(),
+    )
+
+    fun embed(picture: Bitmap): FloatArray =
+        task.embed(BitmapImageBuilder(picture).build()).embeddingResult().embeddings().first().floatEmbedding()
+
+    override fun close() = task.close()
 }
 
 class BodyFinder(context: Context) : AutoCloseable {

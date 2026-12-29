@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.SystemClock
@@ -36,6 +35,8 @@ import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
 import epicshot.core.remote.RemoteStatus
+import epicshot.core.taste.Look
+import epicshot.core.taste.Taste
 import epicshot.core.trigger.Decision
 import epicshot.core.trigger.FrameThrottle
 import epicshot.core.trigger.TriggerPolicy
@@ -45,6 +46,7 @@ import epicshot.gemma.GemmaJudge
 import epicshot.settings.EpicConfig
 import epicshot.settings.Mode
 import epicshot.ui.EpicActivity
+import epicshot.ui.label
 import epicshot.vision.SceneAnalyzer
 import epicshot.vision.SceneReader
 import epicshot.vision.toLumaFrame
@@ -60,6 +62,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.staacks.alpharemote.R
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -81,6 +84,10 @@ class EpicService : LifecycleService() {
 
     @Volatile private var pipeline: Pipeline? = null
     @Volatile private var lastFrameMs = 0L
+    @Volatile private var taste: Float? = null
+    @Volatile private var lastShot: Look? = null
+    @Volatile private var sameAsLastShot = false
+    @Volatile private var triedAgain = false
 
     private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
         session.state.update { it.copy(thermalStatus = status) }
@@ -152,7 +159,7 @@ class EpicService : LifecycleService() {
             launch {
                 session.config.filterNotNull().collect { config ->
                     // The motion history stays valid when a setting changes, so the detector is kept.
-                    val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::offerToGemma).also { sceneAnalyzer = it }
+                    val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::onPicture).also { sceneAnalyzer = it }
                     scene.enabled = config.activeSignals
                     scene.sonyFrame = Box.centered(config.sonyView)
                     pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector(), scene)
@@ -194,10 +201,33 @@ class EpicService : LifecycleService() {
         session.state.update { if (it.run == RunState.RUNNING) it.copy(run = RunState.STOPPED) else it }
     }
 
-    /** On the model thread. Gemma is only asked when there is someone to photograph. */
-    private fun offerToGemma(picture: Bitmap, reading: SceneReader.Reading, sonyFrame: Box) {
+    /** On the model thread. */
+    private fun onPicture(reading: SceneReader.Reading) {
+        val nice = pipeline?.config?.nice == true
+        val look = reading.look
+        taste = look?.let { session.photos.taste.score(it) }
+        val shot = lastShot
+        sameAsLastShot = look != null && shot != null && look.similarity(shot) > SAME_LOOK
+        val view = reading.view ?: return
         val state = session.state.value
-        if (reading.seen.isNotEmpty() && state.thermalStatus < 2 && !state.batteryLow) judge.offer(picture, sonyFrame)
+        // Views without people only matter when the user asked for them.
+        val worthAsking = (reading.seen.isNotEmpty() || nice) && !sameAsLastShot
+        if (worthAsking && state.thermalStatus < 2 && !state.batteryLow) judge.offer(view, look, nice)
+    }
+
+    /**
+     * Adds what Gemma and the user's ratings say. Both would find the same good picture again and
+     * again, so they stay quiet until it looks different from the last shot.
+     */
+    private fun judged(signals: Map<Signal, Float>, reading: SceneReader.Reading?, config: EpicConfig, now: Long): Map<Signal, Float> {
+        val known = taste
+        // A picture like the disliked ones holds everything back, a smile too.
+        val brake = known?.let(Taste::brake) ?: 1f
+        val result = signals.mapValuesTo(mutableMapOf()) { (_, value) -> value * brake }
+        val active = config.activeSignals
+        if (Signal.GEMMA in active) judge.signal(now, reading?.look)?.let { result[Signal.GEMMA] = if (sameAsLastShot) 0f else it * brake }
+        if (Signal.TASTE in active && known != null) result[Signal.TASTE] = if (sameAsLastShot) 0f else Taste.signal(known)
+        return result
     }
 
     private fun close() {
@@ -279,20 +309,25 @@ class EpicService : LifecycleService() {
 
         // The models are slower than the motion detector and run beside it on the newest frame.
         current.scene.offer(image, now)
-        val signals = current.motion.analyze(image.toLumaFrame(now)) + current.scene.latest(now) +
-            (judge.signal(now)?.takeIf { Signal.GEMMA in current.config.activeSignals }?.let { mapOf(Signal.GEMMA to it) }.orEmpty())
+        val reading = current.scene.reading
+        val signals = judged(current.motion.analyze(image.toLumaFrame(now)) + current.scene.latest(now), reading, current.config, now)
         val score = current.scorer.score(signals)
         // While the models lag behind there is no news. Taking that for "nobody smiles" would end the moment.
         val lagging = current.config.mode == Mode.PEOPLE_AND_PETS && !current.scene.isFresh(now)
         val decision =
             if (lagging) (session.samples.value.lastOrNull()?.decision ?: Decision(0f, 0f, false, TriggerState.WARMUP)).copy(fire = false)
             else current.policy.onScore(now, score.total)
-        val reading = current.scene.reading
         session.addSample(
-            Sample(now, signals, score, decision, reading?.seen.orEmpty(), reading?.facesOutside ?: 0), reading?.faces.orEmpty(),
+            Sample(now, signals, score, decision, reading?.seen.orEmpty(), reading?.facesOutside ?: 0), reading?.faces.orEmpty() + (taste?.let { " taste=%.2f".format(Locale.ROOT, it) } ?: ""),
         )
 
         if (decision.fire) {
+            val look = reading?.look
+            val view = reading?.view
+            if (look != null && view != null) {
+                lastShot = look
+                session.photos.add(view, score.parts.keys.joinToString { it.label() }, look)
+            }
             judge.ignoreUntil(now + current.config.trigger.cooldownMs)
             val dryRun = current.config.dryRun
             session.scope.launch {
@@ -302,6 +337,9 @@ class EpicService : LifecycleService() {
                 } else {
                     val outcome = session.fire(decision.projected, score.parts)
                     if (outcome == Outcome.NO_FOCUS) current.policy.missed()
+                    // A pose the Sony missed is not photographed yet, so it may be tried once more.
+                    triedAgain = outcome == Outcome.NO_FOCUS && !triedAgain
+                    if (triedAgain) lastShot = null
                 }
             }
         }
@@ -371,6 +409,7 @@ class EpicService : LifecycleService() {
         private const val NOTIFICATION_ID = 4711
         /** Larger than motion needs, so that a face a few metres away still has enough detail. */
         private val ANALYSIS_SIZE = Size(1280, 960)
+        private const val SAME_LOOK = 0.85f
         private const val STALL_MS = 6000L
         private const val LOW_BATTERY_PERCENT = 15
         const val ACTION_START = "epicshot.START"

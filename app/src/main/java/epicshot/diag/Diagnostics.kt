@@ -34,6 +34,7 @@ object Diagnostics {
             section("Now") {
                 "Session: $state\n" +
                     "Sony: ${session.remote.status.value.label()}, pairings: ${runCatching { CompanionDeviceHelper.getAssociation(context).size }.getOrElse { it.toString() }}\n" +
+                    "Ratings: ${session.photos.photos.value.groupingBy { it.rating }.eachCount()}\n" +
                     "Gemma: ${session.gemma.value}, ${SharedGemma.describe()}"
             }
             section("Settings") { session.config.value.toString() }

@@ -155,4 +155,5 @@ fun Signal.label() = when (this) {
     Signal.PEOPLE -> "People together"
     Signal.FUNNY -> "Funny face"
     Signal.GEMMA -> "Gemma"
+    Signal.TASTE -> "Your taste"
 }

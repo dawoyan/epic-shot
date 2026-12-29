@@ -82,7 +82,7 @@ class EpicActivity : ComponentActivity() {
 
                 Scaffold(bottomBar = {
                     NavigationBar {
-                        listOf("Home" to "◉", "Live" to "∿", "Log" to "≡", "Settings" to "⚙").forEachIndexed { i, (name, icon) ->
+                        listOf("Home" to "◉", "Live" to "∿", "Photos" to "♡", "Log" to "≡", "Settings" to "⚙").forEachIndexed { i, (name, icon) ->
                             NavigationBarItem(tab == i, { tab = i }, icon = { Text(icon) }, label = { Text(name) })
                         }
                     }
@@ -98,7 +98,8 @@ class EpicActivity : ComponentActivity() {
                             onAllowFiles = ::openFileAccess,
                         )
                         1 -> LiveScreen(session, phone, modifier, fix)
-                        2 -> LogScreen(session, modifier)
+                        2 -> PhotosScreen(session, modifier)
+                        3 -> LogScreen(session, modifier)
                         else -> SettingsScreen(session, modifier)
                     }
                 }

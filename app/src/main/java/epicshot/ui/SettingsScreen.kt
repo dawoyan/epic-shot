@@ -58,7 +58,7 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
         Title("Detectors")
         val custom = c.mode == Mode.CUSTOM
         if (!custom) Text("People and pets: each of these can fire alone. Choose Custom mix on Home to weigh all detectors.")
-        Signal.entries.filter { custom || it in EpicConfig.PEOPLE_AND_PETS_SIGNALS }.forEach { signal ->
+        Signal.entries.filter { custom || it in EpicConfig.PEOPLE_AND_PETS_SIGNALS || it == Signal.TASTE && c.nice }.forEach { signal ->
             val on = signal !in c.disabled
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(signal.label(), Modifier.weight(1f))
@@ -92,7 +92,7 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
             "Raise the hold time if the camera focuses but takes no photo. In burst mode a longer hold takes more photos.",
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedButton({ save(EpicConfig(dryRun = c.dryRun, mode = c.mode, frontCamera = c.frontCamera, sonyView = c.sonyView)) }, Modifier.padding(top = 16.dp)) { Text("Restore defaults") }
+        OutlinedButton({ save(EpicConfig(dryRun = c.dryRun, mode = c.mode, frontCamera = c.frontCamera, sonyView = c.sonyView, nice = c.nice)) }, Modifier.padding(top = 16.dp)) { Text("Restore defaults") }
     }
 }
 

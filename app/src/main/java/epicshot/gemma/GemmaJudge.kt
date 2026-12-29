@@ -13,7 +13,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.SystemClock
-import epicshot.core.detect.Box
+import epicshot.core.taste.Look
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -56,7 +56,7 @@ sealed interface GemmaState {
  * detectors never wait for it: a YES is one more signal that can fire.
  */
 class GemmaJudge(private val context: Context, private val state: MutableStateFlow<GemmaState>, private val log: (String) -> Unit) {
-    private class Verdict(val timeMs: Long, val yes: Boolean)
+    private class Verdict(val timeMs: Long, val yes: Boolean, val look: Look?)
 
     private val main = Handler(Looper.getMainLooper())
     private var connection: ServiceConnection? = null
@@ -67,6 +67,7 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
     @Volatile private var verdict: Verdict? = null
     @Volatile private var ignoreUntilMs = 0L
     @Volatile private var askedMs = 0L
+    @Volatile private var askedLook: Look? = null
     private var restarts = 0
 
     private val replies = Messenger(Handler(Looper.getMainLooper()) { onReply(it.data); true })
@@ -87,7 +88,7 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
                 if (connection !== this) return
                 service = Messenger(binder)
                 busy = true
-                send(null)
+                send(null, false)
             }
             override fun onServiceDisconnected(name: ComponentName) = lost(this)
             override fun onBindingDied(name: ComponentName) = lost(this)
@@ -117,13 +118,14 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
         state.value = GemmaState.Off
     }
 
-    private fun send(jpeg: ByteArray?) {
+    private fun send(jpeg: ByteArray?, nice: Boolean) {
         val sent = runCatching {
             service!!.send(Message.obtain().apply {
                 replyTo = replies
                 data = Bundle().apply {
                     putString(GemmaService.MODEL, model!!.path)
                     putByteArray(GemmaService.JPEG, jpeg)
+                    putBoolean(GemmaService.NICE, nice)
                 }
             })
         }
@@ -152,7 +154,7 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
         val yes = text.uppercase(Locale.ROOT).startsWith("YES")
         log("Gemma: ${text.take(40)} in $took ms")
         // After a very slow answer the moment is over.
-        verdict = if (askedMs < ignoreUntilMs) null else Verdict(now, yes && took <= MAX_ANSWER_MS)
+        verdict = if (askedMs < ignoreUntilMs) null else Verdict(now, yes && took <= MAX_ANSWER_MS, askedLook)
         nextAskMs = now + if (yes) PAUSE_AFTER_YES_MS else PAUSE_MS
         state.value = GemmaState.Ready(backend, text.take(40), took)
     }
@@ -164,30 +166,30 @@ class GemmaJudge(private val context: Context, private val state: MutableStateFl
     }
 
     /** From the model thread. Takes the picture only when Gemma is free. */
-    fun offer(picture: Bitmap, sonyFrame: Box) {
+    fun offer(view: Bitmap, look: Look?, nice: Boolean) {
         if (busy || service == null || state.value !is GemmaState.Ready || SystemClock.elapsedRealtime() < maxOf(nextAskMs, ignoreUntilMs)) return
         busy = true
         askedMs = SystemClock.elapsedRealtime()
-        val x = (sonyFrame.left * picture.width).toInt()
-        val y = (sonyFrame.top * picture.height).toInt()
-        val w = (sonyFrame.width * picture.width).toInt().coerceIn(1, picture.width - x)
-        val h = (sonyFrame.height * picture.height).toInt().coerceIn(1, picture.height - y)
-        val scale = minOf(1f, MAX_SIDE / max(w, h))
-        val cut = Bitmap.createBitmap(picture, x, y, w, h)
-        val small = Bitmap.createScaledBitmap(cut, max(1, (w * scale).toInt()), max(1, (h * scale).toInt()), true)
+        askedLook = look
+        val scale = minOf(1f, MAX_SIDE / max(view.width, view.height))
+        val small = Bitmap.createScaledBitmap(view, max(1, (view.width * scale).toInt()), max(1, (view.height * scale).toInt()), true)
         val jpeg = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-        send(jpeg)
+        send(jpeg, nice)
     }
 
-    /** 1 shortly after a YES, 0 shortly after a NO, null without a recent answer. */
-    fun signal(nowMs: Long): Float? =
-        verdict?.takeIf { nowMs - it.timeMs <= VERDICT_MS }?.let { if (it.yes) 1f else 0f }
+    /** 1 shortly after a YES while the picture still looks as Gemma saw it, else 0. Null without a recent answer. */
+    fun signal(nowMs: Long, now: Look?): Float? =
+        verdict?.takeIf { nowMs - it.timeMs <= VERDICT_MS }?.let {
+            val gone = it.look != null && now != null && it.look.similarity(now) < STILL_THERE
+            if (it.yes && !gone) 1f else 0f
+        }
 
     private companion object {
         const val MAX_SIDE = 512f
         const val PAUSE_MS = 1500L
         const val PAUSE_AFTER_YES_MS = 6000L
         const val VERDICT_MS = 1200L
-        const val MAX_ANSWER_MS = 6000L
+        const val MAX_ANSWER_MS = 10_000L
+        const val STILL_THERE = 0.6f
     }
 }

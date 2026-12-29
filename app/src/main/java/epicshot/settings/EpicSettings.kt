@@ -31,6 +31,8 @@ data class EpicConfig(
     /** How much of the phone's picture the Sony sees, as a share of its width and height. */
     val sonyView: Float = 0.7f,
     val dryRun: Boolean = true,
+    /** Also shoot nice poses and views without a smile, as judged by Gemma and by the user's ratings. */
+    val nice: Boolean = false,
     val fps: Int = 12,
     val trigger: TriggerConfig = TriggerConfig(),
     val fire: FireOptions = FireOptions(),
@@ -40,8 +42,8 @@ data class EpicConfig(
     /** The signals that take part in the score. */
     val activeSignals: Set<Signal>
         get() = when (mode) {
-            Mode.PEOPLE_AND_PETS -> PEOPLE_AND_PETS_SIGNALS
-            Mode.CUSTOM -> weights.filterValues { it > 0f }.keys
+            Mode.PEOPLE_AND_PETS -> PEOPLE_AND_PETS_SIGNALS + listOfNotNull(Signal.TASTE.takeIf { nice })
+            Mode.CUSTOM -> weights.filterValues { it > 0f }.keys - listOfNotNull(Signal.TASTE.takeIf { !nice }).toSet()
         } - disabled
 
     val scorer: Scorer
@@ -54,7 +56,7 @@ data class EpicConfig(
         val DEFAULT_WEIGHTS = mapOf(
             Signal.MOTION to 0.5f, Signal.BURST to 0.3f, Signal.FACE to 0.4f, Signal.POSE to 0.4f, Signal.OBJECT to 0.1f,
             Signal.PET to 0.4f, Signal.PEOPLE to 0.4f,
-            Signal.FUNNY to 0.4f, Signal.GEMMA to 0.4f,
+            Signal.FUNNY to 0.4f, Signal.GEMMA to 0.4f, Signal.TASTE to 0.4f,
         )
         val PEOPLE_AND_PETS_SIGNALS =
             setOf(Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.POSE, Signal.PET, Signal.GEMMA)
@@ -75,6 +77,7 @@ class EpicSettings(context: Context) {
             frontCamera = p[FRONT_CAMERA] ?: d.frontCamera,
             sonyView = p[SONY_VIEW] ?: d.sonyView,
             dryRun = p[DRY_RUN] ?: d.dryRun,
+            nice = p[NICE] ?: d.nice,
             fps = p[FPS]?.toInt() ?: d.fps,
             trigger = d.trigger.copy(
                 highThreshold = p[HIGH]?.takeIf { tuned } ?: d.trigger.highThreshold,
@@ -99,6 +102,7 @@ class EpicSettings(context: Context) {
             p[FRONT_CAMERA] = c.frontCamera
             p[SONY_VIEW] = c.sonyView
             p[DRY_RUN] = c.dryRun
+            p[NICE] = c.nice
             p[FPS] = c.fps.toLong()
             p[TRIGGER_VERSION] = 2L
             p[HIGH] = c.trigger.highThreshold
@@ -124,6 +128,7 @@ class EpicSettings(context: Context) {
         val FRONT_CAMERA = booleanPreferencesKey("front_camera")
         val SONY_VIEW = floatPreferencesKey("sony_view")
         val DRY_RUN = booleanPreferencesKey("dry_run")
+        val NICE = booleanPreferencesKey("nice")
         val FPS = longPreferencesKey("fps")
         val TRIGGER_VERSION = longPreferencesKey("trigger_version")
         val HIGH = floatPreferencesKey("high")

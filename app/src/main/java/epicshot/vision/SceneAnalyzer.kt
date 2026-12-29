@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import epicshot.core.detect.Body
 import epicshot.core.detect.Box
 import epicshot.core.detect.GroupFace
 import epicshot.core.detect.PeopleScorer
@@ -12,8 +13,10 @@ import epicshot.core.detect.PetScorer
 import epicshot.core.detect.PoseScorer
 import epicshot.core.detect.Signal
 import epicshot.core.detect.faceSignal
+import epicshot.core.taste.Look
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /** Turns upright pictures into signals. Used from a single thread. */
 class SceneReader(private val context: Context) : AutoCloseable {
@@ -23,11 +26,15 @@ class SceneReader(private val context: Context) : AutoCloseable {
         val facesOutside: Int = 0,
         /** The raw expression of each face, for the diagnostics. */
         val faces: String = "",
+        /** The part of the picture that the Sony sees, and what it looks like. */
+        val view: Bitmap? = null,
+        val look: Look? = null,
     )
 
     private var objects: ObjectFinder? = null
     private var faces: FaceFinder? = null
     private var bodies: BodyFinder? = null
+    private var embedder: SceneEmbedder? = null
     private val pets = PetScorer()
     private val poses = PoseScorer()
     private val broken = mutableSetOf<String>()
@@ -52,19 +59,34 @@ class SceneReader(private val context: Context) : AutoCloseable {
         if (Signal.PEOPLE in wanted)
             PeopleScorer.score(people, sonyFaces.map { GroupFace(it.facing, it.reading.eyesOpen) }, sonyFrame)
                 ?.let { signals[Signal.PEOPLE] = it }
+        var inFrame = emptyList<Body>()
         if (Signal.POSE in wanted) attempt("Pose") {
             val aspect = picture.width.toFloat() / picture.height
             val inView = (bodies ?: BodyFinder(context).also { bodies = it }).find(picture, timeMs)
                 .filter { sonyFrame.contains(it.centerX / aspect, it.centerY) }
+            inFrame = inView
             poses.score(timeMs, inView)
         }?.let { signals[Signal.POSE] = it }
 
+        val view = picture.part(sonyFrame)
+        val look = attempt("Look") {
+            val face = sonyFaces.minByOrNull { abs(it.centerX - sonyFrame.centerX) }
+            val body = inFrame.maxByOrNull { it.torso }
+            Look(
+                (embedder ?: SceneEmbedder(context).also { embedder = it }).embed(view),
+                Look.pose(
+                    body, face?.reading, face?.facing ?: 0f, face?.centerX ?: 0f, face?.centerY ?: 0f,
+                    sonyFrame, picture.width.toFloat() / picture.height,
+                ),
+            )
+        }
         val names = found.groupingBy { it.name }.eachCount().toMutableMap()
         if (allFaces.isNotEmpty()) names["face"] = allFaces.size
         return Reading(
             signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name },
             allFaces.size - sonyFaces.size,
             allFaces.joinToString(" | ") { (if (it in sonyFaces) "" else "(outside) ") + it.shape },
+            view, look,
         )
     }
 
@@ -84,6 +106,7 @@ class SceneReader(private val context: Context) : AutoCloseable {
         objects?.close()
         faces?.close()
         bodies?.close()
+        embedder?.close()
     }
 
     private companion object {
@@ -96,8 +119,8 @@ class SceneReader(private val context: Context) : AutoCloseable {
 /** Runs the models on their own thread. Frames that arrive while it is busy are skipped. */
 class SceneAnalyzer(
     context: Context,
-    /** Gets each picture after it was read. The bitmap may be kept. */
-    private val onPicture: (Bitmap, SceneReader.Reading, Box) -> Unit = { _, _, _ -> },
+    /** Gets each picture after it was read, on the model thread. */
+    private val onPicture: (SceneReader.Reading) -> Unit = {},
 ) : AutoCloseable {
     @Volatile var enabled: Set<Signal> = emptySet()
     @Volatile var sonyFrame: Box = Box.centered(1f)
@@ -124,8 +147,8 @@ class SceneAnalyzer(
                     val upright = picture.upright(degrees)
                     val frame = sonyFrame
                     val reading = reader.read(upright, timeMs, wanted, frame)
+                    onPicture(reading)
                     result = Result(timeMs, reading)
-                    onPicture(upright, reading, frame)
                 } finally {
                     busy.set(false)
                 }
@@ -151,6 +174,12 @@ class SceneAnalyzer(
         const val MAX_AGE_MS = 700L
         val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE, Signal.FUNNY, Signal.GEMMA)
     }
+}
+
+fun Bitmap.part(area: Box): Bitmap {
+    val x = (area.left * width).toInt().coerceIn(0, width - 1)
+    val y = (area.top * height).toInt().coerceIn(0, height - 1)
+    return Bitmap.createBitmap(this, x, y, (area.width * width).toInt().coerceIn(1, width - x), (area.height * height).toInt().coerceIn(1, height - y))
 }
 
 fun Bitmap.upright(degrees: Int): Bitmap =
