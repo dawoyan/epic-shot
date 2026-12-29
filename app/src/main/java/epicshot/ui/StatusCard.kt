@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.area.AreaState
 import epicshot.core.status.Fix
 import epicshot.core.status.blockers
 import epicshot.core.status.momentText
@@ -41,7 +42,7 @@ fun StatusCard(session: EpicSession, phone: PhoneState, onFix: (Fix) -> Unit) {
     val samples by session.samples.collectAsStateWithLifecycle()
     val c = config ?: return
     val running = state.run == RunState.RUNNING
-    val blockers = blockers(c.dryRun, phone.bluetoothAllowed, phone.paired, remote, records.firstOrNull()?.outcome, running && state.tooSlow)
+    val blockers = blockers(c.dryRun, phone.bluetoothAllowed, phone.paired, remote, records.firstOrNull()?.outcome, running && state.tooSlow, running && state.area == AreaState.SEARCHING)
     val good = blockers.isEmpty()
 
     Card(
@@ -73,7 +74,7 @@ fun StatusCard(session: EpicSession, phone: PhoneState, onFix: (Fix) -> Unit) {
                     }
                 }
             }
-            if (running) {
+            if (running && !state.scanning && state.area != AreaState.SEARCHING) {
                 val last = samples.lastOrNull()
                 val strongest = last?.signals?.filterKeys { it in c.activeSignals }?.maxByOrNull { it.value }?.key
                 Text("Now: " + momentText(last?.decision, c.trigger, strongest?.label(), last?.facesOutside ?: 0, last?.seen.orEmpty()))

@@ -4,7 +4,7 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.6.0:** tested in an Android 14 emulator with photos of a smiling person and a cat. The new version has not been tested with a real α7 III yet. With 0.4.0, pairing, Test shot and automatic shots worked on the real camera: 19 of 25 triggers gave a photo, the other 6 got no focus. What changed and what is still open is in [docs/epic-shot-0.6.0-report.md](docs/epic-shot-0.6.0-report.md).
+**State of 0.7.0:** tested in an Android 14 emulator with pictures. 0.6.0 and 0.7.0 have not been tested with a real α7 III yet. With 0.4.0, pairing, Test shot and automatic shots worked on the real camera: 19 of 25 triggers gave a photo, the other 6 got no focus. What changed in 0.6.0 and what to test is in [docs/epic-shot-0.6.0-report.md](docs/epic-shot-0.6.0-report.md).
 
 ## What it shoots
 
@@ -59,7 +59,20 @@ This compares pictures; Gemma itself is not retrained. Pictures and ratings stay
 ## Place the phone
 
 1. Choose **Front** or **Back** under Phone camera. Point that camera the same way as the Sony, and hold the phone in the same orientation (sideways for landscape photos).
-2. Open **Live** and compare it with the Sony's screen. Change *Sony sees this much of the phone picture* until the dashed frame shows the same part. Do it again after zooming or changing the lens.
+2. Press **Start**, open **Live** and set the dashed frame in one of two ways:
+   - **Scan the Sony's screen.** With the Sony in its place, hold the back of the phone in front of its screen, press *Take* and drag the four corners to the corners of the picture. Then put the phone in its place. Epic Shot finds that area in its own view.
+   - **By hand.** Change *Sony sees this much of the phone picture* in Settings until the dashed frame shows the same part. It is always in the middle.
+
+### How the scan works
+
+The app compares edges in the two pictures, without an AI model. An area only counts when it is clearly the best match, twice in a row. While it looks, no photos are taken, for about 12 seconds once the phone rests and never longer than a minute. If it finds nothing, the whole picture counts, Live and the notification say so, and it looks again every 10 seconds.
+
+When the phone is turned by more than 2 degrees, the app looks for the area again with the same scan. It cannot notice that:
+
+- the Sony was moved or zoomed. Scan again then.
+- the phone was only slid sideways without turning.
+
+Phone and Sony should stand close together, looking the same way. Plain walls and repeating patterns do not give it enough to compare. Things close to the camera are shifted a little, because the two do not stand in the same spot. The scan stays on the phone and is not backed up. **Use whole picture** deletes it.
 
 ## Build
 

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import epicshot.area.PhonePicture
 import epicshot.core.decide.PoseGate
 import epicshot.core.detect.Body
 import epicshot.core.detect.Box
@@ -166,6 +167,9 @@ class SceneAnalyzer(
     @Volatile var enabled: Set<Signal> = emptySet()
     @Volatile var sonyFrame: Box = Box.centered(1f)
 
+    /** The newest whole picture. */
+    @Volatile var picture: PhonePicture? = null
+
     private val executor = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
     private val reader = SceneReader(context)
@@ -186,6 +190,7 @@ class SceneAnalyzer(
             executor.execute {
                 try {
                     val upright = picture.upright(degrees)
+                    this.picture = PhonePicture(timeMs, upright)
                     val frame = sonyFrame
                     val reading = reader.read(upright, timeMs, wanted, frame, needsLook)
                     _readings.value = reading

@@ -60,11 +60,13 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
         }
 
         Title("Sony camera")
-        Setting("Sony sees this much of the phone picture", c.sonyView, 0.2f..1f, 0.05f, { "${(it * 100).roundToInt()} %" }) {
+        val screen by session.area.screen.collectAsStateWithLifecycle()
+        if (screen != null) Text("The dashed frame comes from your scan of the Sony's screen. To set it by hand, press Use whole picture on Live first.")
+        else Setting("Sony sees this much of the phone picture", c.sonyView, 0.2f..1f, 0.05f, { "${(it * 100).roundToInt()} %" }) {
             save(c.copy(sonyView = it))
         }
         Text(
-            "Compare Live with the Sony's screen and adjust until the dashed frame shows the same part. Smiles and pets outside it do not count.",
+            "Smiles and pets outside the dashed frame do not count. Compare Live with the Sony's screen, or scan that screen on Live.",
             style = MaterialTheme.typography.bodySmall,
         )
         Setting("Hold the shutter for", c.fire.holdMs.toFloat(), 0f..1000f, 50f, { "${it.toInt()} ms" }) {

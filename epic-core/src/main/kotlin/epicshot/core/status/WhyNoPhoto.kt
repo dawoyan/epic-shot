@@ -15,10 +15,11 @@ data class Blocker(val text: String, val fix: Fix? = null)
 
 fun blockers(
     dryRun: Boolean, bluetoothAllowed: Boolean, paired: Boolean, remote: RemoteStatus, lastOutcome: Outcome?,
-    tooSlow: Boolean = false,
+    tooSlow: Boolean = false, searchingArea: Boolean = false,
 ): List<Blocker> = listOfNotNull(
     if (dryRun) Blocker("Dry run is on. Moments are only written to the log.", Fix.REAL_PHOTOS) else null,
     if (tooSlow) Blocker("This phone is too slow at the moment. It needs more than 2 seconds per picture, so moments are over before they are seen. Let it cool down or close other apps.") else null,
+    if (searchingArea) Blocker("Looking for the Sony's area in the phone's picture. Keep the phone still.") else null,
     when {
         remote is RemoteStatus.Ready -> when (lastOutcome) {
             Outcome.NO_FOCUS -> Blocker("The Sony did not report focus last time. Try AF-C, or point it at something it can focus on.")

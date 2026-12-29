@@ -32,10 +32,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.area.onScreen
 import epicshot.core.detect.Signal
 import epicshot.core.status.Fix
 import epicshot.core.trigger.TriggerState
@@ -58,16 +60,26 @@ fun LiveScreen(session: EpicSession, phone: PhoneState, modifier: Modifier, onFi
         return
     }
 
+    val scanning by session.area.scanning.collectAsStateWithLifecycle()
+    if (scanning) {
+        ScanScreen(session, modifier)
+        return
+    }
+
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CameraPreview(session, c.sonyView)
+        val frame by session.area.frame.collectAsStateWithLifecycle()
+        val display = LocalView.current.display?.rotation ?: 0
+        val shown = frame.onScreen(mirrored = state.frontCamera != false, quarters = state.turned - display)
+        CameraPreview(session, shown, shown)
         val context = LocalContext.current
         Button({ EpicService.want(context) }, Modifier.fillMaxWidth()) { Text("I wanted this") }
         StatusCard(session, phone, onFix)
+        AreaCard(session)
         Text(
-            "Dashed frame: what the Sony sees. Match it in Settings. " + if (state.frontCamera == false) "Back camera." else "Front camera.",
+            "Dashed frame: what the Sony sees. Only this part counts. " + if (state.frontCamera == false) "Back camera." else "Front camera.",
             style = MaterialTheme.typography.bodySmall,
         )
         val last = samples.lastOrNull()
@@ -103,8 +115,9 @@ fun LiveScreen(session: EpicSession, phone: PhoneState, modifier: Modifier, onFi
     }
 }
 
+/** The frames are in shares of the picture as it lies on the screen, for a screen held upright and sideways. */
 @Composable
-private fun CameraPreview(session: EpicSession, sonyView: Float) {
+fun CameraPreview(session: EpicSession, frameUpright: epicshot.core.detect.Box, frameSideways: epicshot.core.detect.Box) {
     val context = LocalContext.current
     val view = remember {
         PreviewView(context).apply {
@@ -124,9 +137,11 @@ private fun CameraPreview(session: EpicSession, sonyView: Float) {
         Canvas(Modifier.fillMaxSize()) {
             // The 4:3 picture stands upright inside this box while the phone does.
             val picture = if (portrait) Size(size.height * 3 / 4, size.height) else size
-            val frame = picture * sonyView
+            val frame = if (portrait) frameUpright else frameSideways
             drawRect(
-                Color.White, Offset((size.width - frame.width) / 2, (size.height - frame.height) / 2), frame,
+                Color.White,
+                Offset((size.width - picture.width) / 2 + frame.left * picture.width, (size.height - picture.height) / 2 + frame.top * picture.height),
+                Size(frame.width * picture.width, frame.height * picture.height),
                 style = Stroke(4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 12f))),
             )
         }

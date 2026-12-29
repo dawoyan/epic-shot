@@ -10,6 +10,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.SystemClock
@@ -38,6 +42,11 @@ import epicshot.core.decide.Recent
 import epicshot.core.decide.Step
 import epicshot.core.decide.USUAL_SHUTTER_MS
 import epicshot.core.decide.freshest
+import epicshot.area.toGray
+import epicshot.core.area.AreaFinder
+import epicshot.core.area.AreaKeeper
+import epicshot.core.area.AreaState
+import epicshot.core.area.TurnWatch
 import epicshot.core.detect.Box
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
@@ -62,6 +71,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -171,7 +181,7 @@ class EpicService : LifecycleService() {
                 session.config.filterNotNull().collect { config ->
                     val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::needsLook, ::onPicture).also { sceneAnalyzer = it; session.modelTimes = it.times }
                     scene.enabled = config.activeSignals
-                    scene.sonyFrame = Box.centered(config.sonyView)
+                    updateFrame()
                     val director = director?.apply { configure(config.director) } ?: Director(config.director).also { director = it }
                     // Not only with the next frame, which may never come.
                     if (!mayHoldFocus(config)) focusWanted.value = false
@@ -190,6 +200,7 @@ class EpicService : LifecycleService() {
                 }
             }
             launch { watchCamera() }
+            launch { watchArea() }
             focusWanted.value = false
             launch { keepFocus(session.remote, focusWanted) }
             launch {
@@ -197,7 +208,8 @@ class EpicService : LifecycleService() {
                     if (on) judge.connect() else judge.disconnect()
                 }
             }
-            session.config.filterNotNull().map { it.frontCamera }.distinctUntilChanged().collect { bindCamera() }
+            combine(session.config.filterNotNull(), session.area.scanning) { c, scanning -> scanning to c.frontCamera }
+                .distinctUntilChanged().collect { bindCamera() }
         }
     }
 
@@ -212,6 +224,10 @@ class EpicService : LifecycleService() {
         pipeline = null
         director = null
         recent.clear()
+        session.area.phonePicture = { null }
+        session.area.endScan()
+        keeper = null
+        updateFrame()
         sceneAnalyzer?.close()
         sceneAnalyzer = null
         if (wakeLock.isHeld) wakeLock.release()
@@ -243,6 +259,67 @@ class EpicService : LifecycleService() {
         val now = SystemClock.elapsedRealtime()
         val gemmaFree = judge.isFree(now) && gemmaMayRun() && (reading.seen.isNotEmpty() || pipeline?.config?.nice == true)
         return director.needsLook(reading.timeMs, reading.signals, session.photos.taste, gemmaFree, judge.saidYes(now))
+    }
+
+    private var keeper: AreaKeeper? = null
+
+    /** While it is not clear what the Sony sees, no photos. [AreaKeeper] limits how long that takes. */
+    private fun areaUnknown() = session.state.value.let { it.scanning || it.area == AreaState.SEARCHING }
+
+    private fun updateFrame() {
+        val frame = when {
+            session.area.scanning.value -> Box.centered(1f)
+            session.area.screen.value != null -> keeper?.frame ?: Box.centered(1f)
+            else -> Box.centered(session.config.value?.sonyView ?: 1f)
+        }
+        sceneAnalyzer?.sonyFrame = frame
+        session.area.frame.value = frame
+        session.state.update { it.copy(area = keeper?.state, scanning = session.area.scanning.value) }
+    }
+
+    private fun phoneMoved() {
+        val keeper = keeper ?: return
+        if (keeper.state == AreaState.FOUND) session.events.add("Sony area: the phone was moved, looking again")
+        keeper.onMoved(SystemClock.elapsedRealtime())
+        updateFrame()
+    }
+
+    /** Finds the Sony's area whenever there is a new scan, another camera, or the phone was moved. */
+    private suspend fun watchArea() {
+        session.area.phonePicture = { sceneAnalyzer?.picture }
+        combine(session.area.screen, session.area.scanning, session.config.filterNotNull().map { it.frontCamera }) { screen, scanning, front ->
+            Triple(screen, scanning, front)
+        }.distinctUntilChanged().collectLatest { (screen, scanning, _) ->
+            keeper = if (screen == null || scanning) null else AreaKeeper(SystemClock.elapsedRealtime())
+            updateFrame()
+            val keeper = keeper ?: return@collectLatest
+            val sensors = getSystemService(SensorManager::class.java)
+            val turns = TurnWatch()
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(e: SensorEvent) {
+                    if (turns.onTurn(e.timestamp, e.values[0], e.values[1], e.values[2])) phoneMoved()
+                }
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sensors.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+                ?: session.events.add("Sony area: this phone has no gyroscope, so a move is only noticed when it is turned upright or sideways")
+            try {
+                val finder = withContext(Dispatchers.Default) { AreaFinder(checkNotNull(screen).toGray(SCREEN_WIDTH)) }
+                var searchedMs = 0L
+                while (true) {
+                    delay(100)
+                    val picture = sceneAnalyzer?.picture ?: continue
+                    if (picture.timeMs <= searchedMs || !keeper.wantsSearch(SystemClock.elapsedRealtime())) continue
+                    searchedMs = picture.timeMs
+                    val match = withContext(Dispatchers.Default) { finder.find(picture.bitmap.toGray(SCENE_WIDTH)) }
+                    keeper.onSearched(picture.timeMs, SystemClock.elapsedRealtime(), match)
+                    session.events.add("Sony area: ${keeper.state} $match")
+                    updateFrame()
+                }
+            } finally {
+                sensors.unregisterListener(listener)
+            }
+        }
     }
 
     /** Small pictures of the last seconds. They stay in memory unless the user asks for them. */
@@ -311,6 +388,7 @@ class EpicService : LifecycleService() {
             val cameraProvider = provider ?: ProcessCameraProvider.awaitInstance(this).also { provider = it }
             cameraProvider.unbindAll()
             lastFrameMs = SystemClock.elapsedRealtime()
+            sceneAnalyzer?.picture = null
             val newAnalysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(
@@ -323,7 +401,8 @@ class EpicService : LifecycleService() {
                 ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
             ).build()
             newPreview.surfaceProvider = session.previewSurface.value
-            val wantFront = session.config.value?.frontCamera != false
+            // The phone's back is easier to hold in front of the Sony's screen.
+            val wantFront = session.config.value?.frontCamera != false && !session.area.scanning.value
             val selector = if (wantFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
             val useFront = if (cameraProvider.hasCamera(selector)) wantFront else !wantFront
             cameraProvider.bindToLifecycle(
@@ -382,9 +461,9 @@ class EpicService : LifecycleService() {
         val reading = current.scene.reading
         val dryRun = current.config.dryRun
         val step = current.director.onFrame(
-            now, ready = dryRun || session.remote.status.value is RemoteStatus.Ready, busy = session.firing,
+            now, ready = dryRun || session.remote.status.value is RemoteStatus.Ready, busy = session.firing || areaUnknown(),
             gemma = judge.signal(now, reading?.look),
-            mayHoldFocus = mayHoldFocus(current.config),
+            mayHoldFocus = mayHoldFocus(current.config) && !areaUnknown(),
         )
         focusWanted.value = step.holdFocus
         session.addSample(
@@ -440,11 +519,16 @@ class EpicService : LifecycleService() {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
                 if (orientation == ORIENTATION_UNKNOWN) return
-                analysis?.targetRotation = when (orientation) {
+                val rotation = when (orientation) {
                     in 45 until 135 -> Surface.ROTATION_270
                     in 135 until 225 -> Surface.ROTATION_180
                     in 225 until 315 -> Surface.ROTATION_90
                     else -> Surface.ROTATION_0
+                }
+                analysis?.targetRotation = rotation
+                if (session.state.value.turned != rotation) {
+                    session.state.update { it.copy(turned = rotation) }
+                    phoneMoved()
                 }
             }
         }
@@ -461,6 +545,8 @@ class EpicService : LifecycleService() {
         }
         val warnings = listOfNotNull(
             state.cameraProblem,
+            "Looking for the Sony's area".takeIf { state.area == AreaState.SEARCHING },
+            "Sony's area not found, whole picture counts".takeIf { state.area == AreaState.WHOLE },
             "Battery low".takeIf { state.batteryLow },
             "Phone is hot, slowed down".takeIf { state.thermalStatus >= 2 },
             "Is the camera in manual focus?".takeIf { state.focusFailures >= 2 && !dryRun },
@@ -498,6 +584,9 @@ class EpicService : LifecycleService() {
         /** So that a face a few metres away still has enough detail. */
         private val ANALYSIS_SIZE = Size(1280, 960)
         private const val STALL_MS = 6000L
+        /** Sizes for the search. Finer pictures do not help it. */
+        private const val SCREEN_WIDTH = 360
+        private const val SCENE_WIDTH = 400
         private const val LOW_BATTERY_PERCENT = 15
         const val ACTION_START = "epicshot.START"
         const val ACTION_STOP = "epicshot.STOP"

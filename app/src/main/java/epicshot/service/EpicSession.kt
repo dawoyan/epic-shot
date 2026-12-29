@@ -3,6 +3,8 @@ package epicshot.service
 import android.content.Context
 import android.os.SystemClock
 import androidx.camera.core.Preview
+import epicshot.area.SonyArea
+import epicshot.core.area.AreaState
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
@@ -57,6 +59,11 @@ data class SessionState(
     val ageLimitMs: Long = 0,
     val tooSlow: Boolean = false,
     val gemmaRestarts: Int = 0,
+    /** How the search for the Sony's area stands. Null when the frame is set by hand. */
+    val area: AreaState? = null,
+    val scanning: Boolean = false,
+    /** How often the phone is turned to the left. */
+    val turned: Int = 0,
 )
 
 /** State shared by the service and the screens. Lives as long as the process. */
@@ -69,6 +76,7 @@ class EpicSession private constructor(context: Context) {
     val log = TriggerLog(context, scope)
     val events = EventLog(context, scope)
     val photos = PhotoStore(context, scope)
+    val area = SonyArea(context, scope)
     val gemma = MutableStateFlow<GemmaState>(GemmaState.Off)
 
     val state = MutableStateFlow(SessionState())
@@ -85,6 +93,10 @@ class EpicSession private constructor(context: Context) {
         scope.launch {
             log.added.collect { events.add("Trigger: ${it.outcome} score=${it.score} by ${it.firedBy}") }
         }
+    }
+
+    fun useWholePicture() {
+        scope.launch { config.value?.let { settings.save(it.copy(sonyView = 1f)) } }
     }
 
     /** True while a fire sequence runs, whoever started it. */
