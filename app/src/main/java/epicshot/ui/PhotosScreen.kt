@@ -34,12 +34,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.log.Outcome
 import epicshot.core.taste.Taste
 import epicshot.photos.Photo
+import epicshot.photos.photoLabel
 import epicshot.service.EpicSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -124,17 +127,31 @@ private val TIME = DateTimeFormatter.ofPattern("d MMM HH:mm:ss")
 
 @Composable
 private fun PhotoCard(session: EpicSession, photo: Photo) {
-    val image by produceState<ImageBitmap?>(null, photo.id) {
-        value = withContext(Dispatchers.IO) { photo.picture?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
-    }
     Card(Modifier.fillMaxWidth()) {
-        val shown = image
-        if (shown == null) Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f))
-        else Image(
-            shown, "Picture of the moment",
-            Modifier.fillMaxWidth().aspectRatio((shown.width.toFloat() / shown.height).coerceAtLeast(0.9f)),
-            contentScale = ContentScale.Fit,
+        if (photo.fired == null) Picture(photo.picture, "Picture of the moment", Modifier.fillMaxWidth())
+        else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f)) {
+                Picture(photo.picture, "When decided", Modifier.fillMaxWidth())
+                Text("When decided", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelMedium)
+            }
+            Column(Modifier.weight(1f)) {
+                Picture(photo.fired, "When the Sony fired", Modifier.fillMaxWidth())
+                Text(
+                    if (photo.result == Outcome.WOULD_TRIGGER) "When the Sony would fire" else "When the Sony fired",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text("You rate this one", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        Text(
+            photo.result.photoLabel(), Modifier.padding(start = 12.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall,
+            color = if (photo.result in FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         )
+        val notes = listOfNotNull(
+            "The phone has no fresh picture from the moment of the shutter.".takeIf { photo.firedIsMissing },
+            "The app cannot learn from this picture.".takeIf { photo.look == null },
+        )
+        notes.forEach { Text(it, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall) }
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 TIME.format(Instant.ofEpochMilli(photo.id).atZone(ZoneId.systemDefault())) + "\n" + photo.reason,
@@ -145,4 +162,19 @@ private fun PhotoCard(session: EpicSession, photo: Photo) {
             TextButton({ session.photos.delete(photo.id) }) { Text("🗑") }
         }
     }
+}
+
+private val FAILED = setOf(Outcome.NO_FOCUS, Outcome.NO_SHUTTER, Outcome.CONNECTION_LOST, Outcome.NOT_CONNECTED, Outcome.BUSY)
+
+@Composable
+private fun Picture(file: File?, description: String, modifier: Modifier) {
+    val image by produceState<ImageBitmap?>(null, file) {
+        value = withContext(Dispatchers.IO) { file?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap() }
+    }
+    val shown = image
+    if (shown == null) Box(modifier.aspectRatio(3f / 4f))
+    else Image(
+        shown, description, modifier.aspectRatio((shown.width.toFloat() / shown.height).coerceAtLeast(0.7f)),
+        contentScale = ContentScale.Fit,
+    )
 }

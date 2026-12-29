@@ -30,8 +30,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import epicshot.core.decide.Director
+import epicshot.core.decide.ModelPace
 import epicshot.core.decide.Observation
 import epicshot.core.decide.Step
+import epicshot.core.decide.USUAL_SHUTTER_MS
+import epicshot.core.decide.freshest
 import epicshot.core.detect.Box
 import epicshot.core.detect.MotionDetector
 import epicshot.core.detect.Signal
@@ -48,7 +51,9 @@ import epicshot.vision.SceneAnalyzer
 import epicshot.vision.SceneReader
 import epicshot.vision.toLumaFrame
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -58,6 +63,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.staacks.alpharemote.R
 import java.util.concurrent.Executors
 
@@ -311,26 +317,38 @@ class EpicService : LifecycleService() {
     }
 
     private fun fire(current: Pipeline, step: Step, reading: SceneReader.Reading?) {
-        val look = reading?.look
-        val view = reading?.view
-        if (look != null && view != null) session.photos.add(view, step.score.parts.keys.joinToString { it.label() }, look)
+        val id = session.newTriggerId()
+        val parts = step.score.parts
+        reading?.view?.let { session.photos.add(id, it, parts.keys.joinToString { signal -> signal.label() }, reading.look) }
         val dryRun = current.config.dryRun
         session.scope.launch {
             var outcome = Outcome.BUSY
+            var fired: Deferred<SceneReader.Reading?>? = null
             try {
                 if (dryRun) {
                     outcome = Outcome.WOULD_TRIGGER
-                    session.log.add(TriggerRecord(System.currentTimeMillis(), step.decision.projected, step.score.parts, outcome))
+                    session.log.add(TriggerRecord(System.currentTimeMillis(), step.decision.projected, parts, outcome, id = id))
                     session.state.update { it.copy(triggers = it.triggers + 1) }
+                    fired = async { delay(USUAL_SHUTTER_MS); pictureOfNow(current.scene) }
                 } else {
-                    outcome = session.fire(step.decision.projected, step.score.parts)
+                    outcome = session.fire(step.decision.projected, parts, id) { fired = async { pictureOfNow(current.scene) } }
                 }
             } finally {
-                current.director.onOutcome(outcome, look, reading?.pet)
+                current.director.onOutcome(outcome, reading?.look, reading?.pet)
             }
             if (outcome == Outcome.SHOT || outcome == Outcome.WOULD_TRIGGER)
                 judge.ignoreUntil(SystemClock.elapsedRealtime() + current.config.trigger.cooldownMs)
+            val then = fired?.await()
+            session.photos.finish(id, outcome, then?.view, then?.look)
         }
+    }
+
+    /** The phone's picture nearest to this moment. The models need a while for it, so the next one is awaited. */
+    private suspend fun pictureOfNow(scene: SceneAnalyzer): SceneReader.Reading? {
+        val now = SystemClock.elapsedRealtime()
+        val before = scene.reading
+        val after = withTimeoutOrNull(ModelPace.MAX_AGE_MS) { scene.readings.first { it != null && it.timeMs >= now } }
+        return freshest(now, listOf(before, scene.reading, after)) { it.timeMs }
     }
 
     /** Turns the picture with the phone, so faces are upright even when the screen is off or locked to portrait. */

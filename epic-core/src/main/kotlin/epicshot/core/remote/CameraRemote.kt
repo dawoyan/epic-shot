@@ -38,7 +38,8 @@ sealed interface FireResult {
 
 interface CameraRemote {
     val status: StateFlow<RemoteStatus>
-    suspend fun fire(options: FireOptions): FireResult
+    /** [onShutter] is called at the moment the camera reports the shutter, before the buttons are released. */
+    suspend fun fire(options: FireOptions, onShutter: () -> Unit = {}): FireResult
 }
 
 /** The few raw actions the fire sequence needs. The real one calls alpharemote. */

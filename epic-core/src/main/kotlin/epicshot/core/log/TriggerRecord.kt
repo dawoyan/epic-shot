@@ -14,6 +14,8 @@ data class TriggerRecord(
     val outcome: Outcome,
     val focusMs: Long? = null,
     val shutterMs: Long? = null,
+    /** Shared with the picture of this trigger. Null in old lines and when nothing was triggered. */
+    val id: Long? = null,
 ) {
     /** The detectors that contributed noticeably, strongest first. */
     val firedBy: List<Signal> get() = parts.filterValues { it >= 0.05f }.entries.sortedByDescending { it.value }.map { it.key }
@@ -27,10 +29,11 @@ data class TriggerRecord(
         outcome.name,
         focusMs?.toString().orEmpty(),
         shutterMs?.toString().orEmpty(),
+        id?.toString().orEmpty(),
     ).joinToString(",")
 
     companion object {
-        const val CSV_HEADER = "time_utc,epoch_ms,score,fired_by,parts,outcome,focus_ms,shutter_ms"
+        const val CSV_HEADER = "time_utc,epoch_ms,score,fired_by,parts,outcome,focus_ms,shutter_ms,trigger_id"
 
         private fun number(value: Float) = String.format(Locale.ROOT, "%.3f", value)
 
@@ -47,6 +50,8 @@ data class TriggerRecord(
                 outcome = Outcome.valueOf(f[5]),
                 focusMs = f[6].toLongOrNull(),
                 shutterMs = f[7].toLongOrNull(),
+                // Later versions added these at the end.
+                id = f.getOrNull(8)?.toLongOrNull(),
             )
         }.getOrNull()
     }

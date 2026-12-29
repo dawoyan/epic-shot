@@ -15,7 +15,7 @@ class SequencedCameraRemote(private val port: RemotePort, private val clockMs: (
     override val status: StateFlow<RemoteStatus> = port.status
     private val mutex = Mutex()
 
-    override suspend fun fire(options: FireOptions): FireResult {
+    override suspend fun fire(options: FireOptions, onShutter: () -> Unit): FireResult {
         if (!mutex.tryLock()) return FireResult.Busy
         var finished = false
         try {
@@ -24,7 +24,7 @@ class SequencedCameraRemote(private val port: RemotePort, private val clockMs: (
                 finished = true
                 return FireResult.NotConnected
             }
-            return run(options, before.exposureCount).also {
+            return run(options, before.exposureCount, onShutter).also {
                 finished = it is FireResult.Shot || it == FireResult.ConnectionLost
             }
         } finally {
@@ -34,7 +34,7 @@ class SequencedCameraRemote(private val port: RemotePort, private val clockMs: (
         }
     }
 
-    private suspend fun run(options: FireOptions, exposuresBefore: Int): FireResult {
+    private suspend fun run(options: FireOptions, exposuresBefore: Int, onShutter: () -> Unit): FireResult {
         val start = clockMs()
         port.triggerOnFocus(options.holdMs)
 
@@ -49,7 +49,9 @@ class SequencedCameraRemote(private val port: RemotePort, private val clockMs: (
             status.first { it !is RemoteStatus.Ready || it.exposureCount > exposuresBefore }
         } ?: return FireResult.NoShutter
         if (exposed !is RemoteStatus.Ready) return FireResult.ConnectionLost
-        return FireResult.Shot(focusMs, clockMs() - start)
+        val shutterMs = clockMs() - start
+        onShutter()
+        return FireResult.Shot(focusMs, shutterMs)
     }
 
     private suspend fun waitForRelease() {

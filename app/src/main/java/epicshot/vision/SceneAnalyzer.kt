@@ -14,6 +14,8 @@ import epicshot.core.detect.PoseScorer
 import epicshot.core.detect.Signal
 import epicshot.core.detect.SmileScorer
 import epicshot.core.taste.Look
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -141,10 +143,10 @@ class SceneAnalyzer(
     private val busy = AtomicBoolean(false)
     private val reader = SceneReader(context)
 
-
+    private val _readings = MutableStateFlow<SceneReader.Reading?>(null)
     /** What the models recognised last. */
-    @Volatile var reading: SceneReader.Reading? = null
-        private set
+    val readings = _readings.asStateFlow()
+    val reading get() = readings.value
 
     /** Call from the analysis thread. The image may be closed as soon as this returns. */
     fun offer(image: ImageProxy, timeMs: Long) {
@@ -158,7 +160,7 @@ class SceneAnalyzer(
                     val upright = picture.upright(degrees)
                     val frame = sonyFrame
                     val reading = reader.read(upright, timeMs, wanted, frame)
-                    this.reading = reading
+                    _readings.value = reading
                     onPicture(reading)
                 } finally {
                     busy.set(false)

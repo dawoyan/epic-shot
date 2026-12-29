@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.staacks.alpharemote.BuildConfig
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 data class Sample(
     val timeMs: Long, val signals: Map<Signal, Float>, val score: Score, val decision: Decision, val seen: String,
@@ -106,14 +107,19 @@ class EpicSession private constructor(context: Context) {
         samples.update { old -> old.dropWhile { sample.timeMs - it.timeMs > GRAPH_MS } + sample }
     }
 
+    private val lastId = AtomicLong()
+
+    /** The time, but never the same twice. */
+    fun newTriggerId(): Long = lastId.updateAndGet { maxOf(it + 1, System.currentTimeMillis()) }
+
     /** Sends a real trigger and logs how it went. */
-    suspend fun fire(score: Float, parts: Map<Signal, Float>): Outcome {
+    suspend fun fire(score: Float, parts: Map<Signal, Float>, id: Long = newTriggerId(), onShutter: () -> Unit = {}): Outcome {
         val now = System.currentTimeMillis()
         firing = true
-        val result = try { remote.fire((config.value ?: EpicConfig()).fire) } finally { firing = false }
+        val result = try { remote.fire((config.value ?: EpicConfig()).fire, onShutter) } finally { firing = false }
         val shot = result as? FireResult.Shot
         val outcome = result.toOutcome()
-        log.add(TriggerRecord(now, score, parts, outcome, shot?.focusMs, shot?.shutterMs))
+        log.add(TriggerRecord(now, score, parts, outcome, shot?.focusMs, shot?.shutterMs, id))
         state.update {
             it.copy(
                 triggers = it.triggers + if (shot != null) 1 else 0,
