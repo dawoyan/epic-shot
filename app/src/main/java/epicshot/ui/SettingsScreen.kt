@@ -61,7 +61,7 @@ fun SettingsScreen(session: EpicSession, modifier: Modifier) {
         Signal.entries.filter { custom || it in EpicConfig.PEOPLE_AND_PETS_SIGNALS || it == Signal.TASTE && c.nice }.forEach { signal ->
             val on = signal !in c.disabled
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(signal.label(), Modifier.weight(1f))
+                Text(signal.label() + if (signal == Signal.FUNNY) " (experimental)" else "", Modifier.weight(1f))
                 Switch(on, { save(c.copy(disabled = if (it) c.disabled - signal else c.disabled + signal)) })
             }
             if (on && custom) Setting("Weight", c.weights[signal] ?: 0f, 0f..1f, 0.05f, { "%.2f".format(it) }) {

@@ -201,7 +201,7 @@ class EpicService : LifecycleService() {
     private fun onPicture(reading: SceneReader.Reading) {
         val director = director ?: return
         val now = SystemClock.elapsedRealtime()
-        director.onObservation(Observation(reading.timeMs, reading.signals, reading.look), now, session.photos.taste)
+        director.onObservation(Observation(reading.timeMs, reading.signals, reading.look, reading.pet), now, session.photos.taste)
         val pace = director.pace
         session.state.update {
             it.copy(
@@ -326,7 +326,7 @@ class EpicService : LifecycleService() {
                     outcome = session.fire(step.decision.projected, step.score.parts)
                 }
             } finally {
-                current.director.onOutcome(outcome, look)
+                current.director.onOutcome(outcome, look, reading?.pet)
             }
             if (outcome == Outcome.SHOT || outcome == Outcome.WOULD_TRIGGER)
                 judge.ignoreUntil(SystemClock.elapsedRealtime() + current.config.trigger.cooldownMs)

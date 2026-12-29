@@ -3,12 +3,11 @@ package epicshot.core.detect
 import kotlin.math.max
 import kotlin.math.min
 
-/** A face for the group rule. [facing] is 1 when it looks at the camera and 0 in profile. */
-data class GroupFace(val facing: Float, val eyesOpen: Float)
-
 /** Moments between people: everyone looks at the camera, or two people are close together. */
 object PeopleScorer {
     private const val MIN_HEIGHT = 0.2f
+    /** People who only look at the camera are no moment. This stays below the limit of every preset. */
+    const val ONLY_LOOKING = 0.35f
 
     /** Null with fewer than two people inside [frame]. */
     fun score(people: List<Box>, faces: List<GroupFace>, frame: Box): Float? {
@@ -16,12 +15,14 @@ object PeopleScorer {
         // Faces can be found without their body and the other way round.
         val count = max(near.size, faces.size)
         if (count < 2) return null
-        return max(looking(faces, count), together(near))
+        val looking = looking(faces, count)
+        val happy = faces.any { it.smiles } && faces.none { it.blinks }
+        return max(if (happy) looking else min(looking, ONLY_LOOKING), together(near))
     }
 
     /** Somebody who looks away, or whose face is not visible, lowers it. */
     private fun looking(faces: List<GroupFace>, count: Int): Float =
-        faces.map { it.facing.coerceIn(0f, 1f) * (it.eyesOpen / 0.5f).coerceIn(0f, 1f) }.sum() / count
+        faces.map { it.facing.coerceIn(0f, 1f) * (it.reading.eyesOpen / 0.5f).coerceIn(0f, 1f) }.sum() / count
 
     /** Two people of similar size in the picture who overlap, such as a hug. A small one is just further away. */
     private fun together(people: List<Box>): Float {

@@ -12,7 +12,7 @@ import epicshot.core.detect.PeopleScorer
 import epicshot.core.detect.PetScorer
 import epicshot.core.detect.PoseScorer
 import epicshot.core.detect.Signal
-import epicshot.core.detect.faceSignal
+import epicshot.core.detect.SmileScorer
 import epicshot.core.taste.Look
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
@@ -32,6 +32,8 @@ class SceneReader(private val context: Context) : AutoCloseable {
         /** The part of the picture that the Sony sees, and what it looks like. */
         val view: Bitmap? = null,
         val look: Look? = null,
+        /** Where the best pet is, in shares of that part. */
+        val pet: Box? = null,
     )
 
     private var objects: ObjectFinder? = null
@@ -39,6 +41,7 @@ class SceneReader(private val context: Context) : AutoCloseable {
     private var bodies: BodyFinder? = null
     private var embedder: SceneEmbedder? = null
     private val pets = PetScorer()
+    private val smiles = SmileScorer()
     private val poses = PoseScorer()
     private val broken = mutableSetOf<String>()
 
@@ -57,10 +60,11 @@ class SceneReader(private val context: Context) : AutoCloseable {
         }.orEmpty() else emptyList()
         // A smile outside the Sony's view would only give a photo without it.
         val sonyFaces = allFaces.filter { sonyFrame.contains(it.centerX, it.centerY) }
-        if (Signal.FACE in wanted) faceSignal(sonyFaces.map { it.reading })?.let { signals[Signal.FACE] = it }
+        val group = sonyFaces.map { GroupFace(it.facing, it.reading) }
+        if (Signal.FACE in wanted) smiles.score(timeMs, group)?.let { signals[Signal.FACE] = it }
         if (Signal.FUNNY in wanted) sonyFaces.maxOfOrNull { it.reading.funny }?.let { signals[Signal.FUNNY] = it }
         if (Signal.PEOPLE in wanted)
-            PeopleScorer.score(people, sonyFaces.map { GroupFace(it.facing, it.reading.eyesOpen) }, sonyFrame)
+            PeopleScorer.score(people, group, sonyFrame)
                 ?.let { signals[Signal.PEOPLE] = it }
         var inFrame = emptyList<Body>()
         if (Signal.POSE in wanted) attempt("Pose") {
@@ -90,6 +94,11 @@ class SceneReader(private val context: Context) : AutoCloseable {
             allFaces.size - sonyFaces.size,
             allFaces.joinToString(" | ") { (if (it in sonyFaces) "" else "(outside) ") + it.shape },
             view, look,
+            pets.bestBox?.takeIf { Signal.PET in signals }?.let {
+                fun x(v: Float) = (v - sonyFrame.left) / sonyFrame.width
+                fun y(v: Float) = (v - sonyFrame.top) / sonyFrame.height
+                Box(x(it.left), y(it.top), x(it.right), y(it.bottom))
+            },
         )
     }
 

@@ -1,5 +1,6 @@
 package epicshot.core.decide
 
+import epicshot.core.detect.Box
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.score.Score
@@ -10,6 +11,7 @@ import epicshot.core.trigger.Decision
 import epicshot.core.trigger.TriggerConfig
 import epicshot.core.trigger.TriggerPolicy
 import epicshot.core.trigger.TriggerState
+import kotlin.math.hypot
 
 data class DirectorConfig(
     val trigger: TriggerConfig,
@@ -25,6 +27,8 @@ class Observation(
     val timeMs: Long,
     val signals: Map<Signal, Float>,
     val look: Look? = null,
+    /** Where the pet is, in shares of the Sony's view. */
+    val pet: Box? = null,
 )
 
 class Step(
@@ -51,7 +55,9 @@ class Director(config: DirectorConfig) {
     private var firing = false
     private var reportedNotReadyMs: Long? = null
 
-    private var lastShot: Look? = null
+    private class Shot(val look: Look?, val pet: Box?)
+    private var lastShot: Shot? = null
+    private var differentSinceMs: Long? = null
     private var tasteScore: Float? = null
 
     /** True while the picture still looks like the last one that was photographed. */
@@ -67,9 +73,29 @@ class Director(config: DirectorConfig) {
     @Synchronized fun onObservation(seen: Observation, nowMs: Long, taste: Taste) {
         pace.add(seen.timeMs, nowMs)
         latest = seen
-        val look = seen.look
-        tasteScore = look?.let(taste::score)
-        sameAsLastShot = look != null && lastShot?.let { look.similarity(it) > SAME_LOOK } == true
+        tasteScore = seen.look?.let(taste::score)
+        compare(seen)
+    }
+
+    /** One picture that looks different can be a mistake of the models, so it has to last. */
+    private fun compare(seen: Observation) {
+        when (alike(seen, lastShot ?: return)) {
+            true -> { sameAsLastShot = true; differentSinceMs = null }
+            false -> {
+                val since = differentSinceMs ?: seen.timeMs.also { differentSinceMs = it }
+                if (seen.timeMs - since >= DIFFERENT_MS) sameAsLastShot = false
+            }
+            null -> {}
+        }
+    }
+
+    /** Null when it cannot be told. A pet that moved within the same room hardly changes the fingerprint. */
+    private fun alike(seen: Observation, shot: Shot): Boolean? {
+        val moved = if (seen.pet != null && shot.pet != null)
+            hypot(seen.pet.centerX - shot.pet.centerX, seen.pet.centerY - shot.pet.centerY) > PET_MOVED else null
+        if (moved == true) return false
+        if (seen.look != null && shot.look != null) return seen.look.similarity(shot.look) > SAME_LOOK
+        return if (shot.look == null && moved == false) true else null
     }
 
     /**
@@ -99,20 +125,24 @@ class Director(config: DirectorConfig) {
         val known = tasteScore
         // A picture like the disliked ones holds everything back, a smile too.
         val brake = known?.let(Taste::brake) ?: 1f
-        val result = found.mapValuesTo(mutableMapOf()) { (_, value) -> value * brake }
+        val result = found.mapValuesTo(mutableMapOf()) { (signal, value) ->
+            // A sleeping pet or a group that stays as it is needs one photo. A new smile may still fire.
+            if (sameAsLastShot && (signal == Signal.PET || signal == Signal.PEOPLE)) 0f else value * brake
+        }
         if (Signal.GEMMA in config.active && gemma != null) result[Signal.GEMMA] = if (sameAsLastShot) 0f else gemma * brake
         if (Signal.TASTE in config.active && known != null) result[Signal.TASTE] = if (sameAsLastShot) 0f else Taste.signal(known)
         return result
     }
 
-    /** How the last fire sequence ended. [look] is the picture it was decided on. */
-    @Synchronized fun onOutcome(outcome: Outcome, look: Look?) {
+    /** How the last fire sequence ended. [look] and [pet] are from the picture it was decided on. */
+    @Synchronized fun onOutcome(outcome: Outcome, look: Look?, pet: Box? = null) {
         firing = false
         when (outcome) {
             // Only now the scene is photographed. A failed shot must not use up the moment.
             Outcome.SHOT, Outcome.WOULD_TRIGGER -> {
-                lastShot = look
-                sameAsLastShot = look != null
+                lastShot = Shot(look, pet)
+                sameAsLastShot = look != null || pet != null
+                differentSinceMs = null
             }
             Outcome.NO_FOCUS, Outcome.NO_SHUTTER -> policy.missed()
             Outcome.CONNECTION_LOST, Outcome.NOT_CONNECTED, Outcome.BUSY -> policy.interrupted()
@@ -121,6 +151,9 @@ class Director(config: DirectorConfig) {
 
     companion object {
         const val SAME_LOOK = 0.85f
+        // Start values
+        private const val DIFFERENT_MS = 1000L
+        private const val PET_MOVED = 0.25f
         const val NOT_READY_EVERY_MS = 30_000L
     }
 }

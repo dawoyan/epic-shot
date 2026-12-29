@@ -1,6 +1,7 @@
 package epicshot.settings
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -38,7 +39,7 @@ data class EpicConfig(
     val trigger: TriggerConfig = TriggerConfig(),
     val fire: FireOptions = FireOptions(),
     val weights: Map<Signal, Float> = DEFAULT_WEIGHTS,
-    val disabled: Set<Signal> = emptySet(),
+    val disabled: Set<Signal> = OFF_AT_FIRST,
 ) {
     /** The signals that take part in the score. */
     val activeSignals: Set<Signal>
@@ -56,6 +57,8 @@ data class EpicConfig(
     val director get() = DirectorConfig(trigger, activeSignals, scorer, waitForModels = mode == Mode.PEOPLE_AND_PETS)
 
     companion object {
+        /** Its limits are only estimates, so it takes photos of speaking people too. */
+        val OFF_AT_FIRST = setOf(Signal.FUNNY)
         val DEFAULT_WEIGHTS = mapOf(
             Signal.MOTION to 0.5f, Signal.BURST to 0.3f, Signal.FACE to 0.4f, Signal.POSE to 0.4f, Signal.OBJECT to 0.1f,
             Signal.PET to 0.4f, Signal.PEOPLE to 0.4f,
@@ -66,7 +69,28 @@ data class EpicConfig(
     }
 }
 
-private val Context.epicStore: DataStore<Preferences> by preferencesDataStore("epicshot")
+private val Context.epicStore: DataStore<Preferences> by preferencesDataStore("epicshot", produceMigrations = { listOf(Migration(it)) })
+
+/** Runs once, before the settings are read for the first time by a new version. */
+private class Migration(private val context: Context) : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData[SETTINGS_VERSION] != LATEST
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        return migrated(currentData, updated = info.firstInstallTime != info.lastUpdateTime)
+    }
+    override suspend fun cleanUp() {}
+}
+
+private val SETTINGS_VERSION = longPreferencesKey("settings_version")
+private const val LATEST = 3L
+
+/** [updated] is false on a new install. */
+internal fun migrated(old: Preferences, updated: Boolean): Preferences = old.toMutablePreferences().also { p ->
+    p[SETTINGS_VERSION] = LATEST
+    // Funny faces were on until 0.5. Somebody who never changed a setting keeps them as well.
+    val funny = booleanPreferencesKey("enabled_${Signal.FUNNY.name}")
+    if (updated && p[funny] == null) p[funny] = true
+}
 
 class EpicSettings(context: Context) {
     private val store = context.applicationContext.epicStore
@@ -95,7 +119,7 @@ class EpicSettings(context: Context) {
                 holdMs = p[HOLD] ?: d.fire.holdMs,
             ),
             weights = Signal.entries.associateWith { p[weightKey(it)] ?: d.weights[it] ?: 0f },
-            disabled = Signal.entries.filterTo(mutableSetOf()) { p[enabledKey(it)] == false },
+            disabled = Signal.entries.filterTo(mutableSetOf()) { !(p[enabledKey(it)] ?: (it !in d.disabled)) },
         )
     }
 

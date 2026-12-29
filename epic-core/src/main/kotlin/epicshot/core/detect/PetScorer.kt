@@ -39,15 +39,21 @@ class PetScorer(
     private var previous: List<SeenObject> = emptyList()
     private var previousMs = 0L
 
+    /** Where the best pet was in the last picture. */
+    var bestBox: Box? = null
+        private set
+
     /** Null when no pet is in view. */
     fun score(timeMs: Long, pets: List<SeenObject>, frame: Box): Float? {
         val seconds = (timeMs - previousMs) / 1000f
         val old = if (seconds in 0.02f..1.5f) previous else emptyList()
         previous = pets
         previousMs = timeMs
-        return pets.maxOfOrNull { pet ->
-            whole(pet.box, frame) * size(pet.box, frame) * middle(pet.box, frame) * still(pet.box, old, seconds, frame)
-        }
+        val best = pets.map { pet ->
+            pet.box to whole(pet.box, frame) * size(pet.box, frame) * middle(pet.box, frame) * still(pet.box, old, seconds, frame)
+        }.maxByOrNull { it.second }
+        bestBox = best?.first
+        return best?.second
     }
 
     private fun whole(box: Box, frame: Box): Float {

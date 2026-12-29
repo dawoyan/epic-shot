@@ -9,16 +9,52 @@ data class FaceReading(val smile: Float, val eyesOpen: Float, val mouthOpen: Flo
 /** Few people reach 1 on MediaPipe's smile scale, so a clear smile already counts in full. */
 private const val FULL_SMILE = 0.7f
 
-/**
- * The best face counts, because one closed pair of eyes in a group should not hide a great smile.
- * Closed eyes spoil a smile, but not a laugh: a smile with an open mouth counts in full.
- */
-fun faceSignal(faces: List<FaceReading>): Float? =
-    faces.maxOfOrNull {
-        val eyes = it.eyesOpen / 0.5f
-        val laugh = it.mouthOpen / 0.3f
-        (it.smile / FULL_SMILE).coerceIn(0f, 1f) * maxOf(eyes, laugh).coerceIn(0f, 1f)
+/** Closed eyes spoil a smile, but not a laugh: a smile with an open mouth counts in full. */
+fun smileOf(face: FaceReading): Float {
+    val eyes = face.eyesOpen / 0.5f
+    val laugh = face.mouthOpen / 0.3f
+    return (face.smile / FULL_SMILE).coerceIn(0f, 1f) * maxOf(eyes, laugh).coerceIn(0f, 1f)
+}
+
+/** A face in a group. [facing] is 1 when it looks at the camera and 0 in profile. */
+data class GroupFace(val facing: Float, val reading: FaceReading) {
+    val smiles get() = smileOf(reading) >= SMILES
+    /** Would be the one with closed eyes in the photo. Somebody who laughs may close them. */
+    val blinks get() = facing >= 0.5f && reading.eyesOpen < EYES_CLOSED && !smiles
+
+    private companion object {
+        // Start values
+        const val SMILES = 0.5f
+        const val EYES_CLOSED = 0.3f
     }
+}
+
+/**
+ * The best smile counts, but it waits while another person who faces the camera has closed eyes.
+ * After [patienceMs] it no longer waits, so that one person cannot block every photo.
+ */
+class SmileScorer(private val patienceMs: Long = 3000) {
+    private var waitingSinceMs: Long? = null
+    private var lastSmileMs = 0L
+
+    /** Null without a face. */
+    fun score(timeMs: Long, faces: List<GroupFace>): Float? {
+        val best = faces.maxByOrNull { smileOf(it.reading) } ?: return null
+        val smile = smileOf(best.reading)
+        if (best.smiles) lastSmileMs = timeMs
+        else if (timeMs - lastSmileMs > SMILE_GAP_MS) waitingSinceMs = null
+        if (!best.smiles || faces.none { it.blinks }) return smile
+        val since = waitingSinceMs ?: timeMs.also { waitingSinceMs = it }
+        return if (timeMs - since >= patienceMs) smile else smile * WAIT
+    }
+
+    private companion object {
+        /** A smile that is lost for an instant goes on. */
+        const val SMILE_GAP_MS = 1000L
+        /** Below the limit of every preset. */
+        const val WAIT = 0.3f
+    }
+}
 
 /** A body point in units of the picture height, y pointing down. */
 data class BodyPoint(val x: Float, val y: Float, val visibility: Float) {

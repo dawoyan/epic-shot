@@ -1,5 +1,7 @@
 package epicshot.core.trigger
 
+import epicshot.core.detect.PeopleScorer
+
 data class TriggerConfig(
     val highThreshold: Float = 0.55f,
     val lowThreshold: Float = 0.30f,
@@ -94,7 +96,7 @@ class TriggerPolicy(private var config: TriggerConfig) {
         }
         val wanted = state == TriggerState.ARMED && projected >= config.highThreshold &&
             // The trend may be ahead, but it must not fire on a moment that is already over.
-            score >= config.highThreshold * MIN_NOW
+            score >= maxOf(config.highThreshold * MIN_NOW, minOf(config.highThreshold, NO_LEAD_BELOW))
         val fire = wanted && canFire
         if (fire) {
             armed = false
@@ -127,6 +129,8 @@ class TriggerPolicy(private var config: TriggerConfig) {
     private companion object {
         const val TREND_MS = 400L
         const val MIN_NOW = 0.8f
+        /** The trend must not lift people who only look at the camera over the limit of the lowest preset. */
+        const val NO_LEAD_BELOW = PeopleScorer.ONLY_LOOKING + 0.01f
         const val MAX_INTERRUPTIONS = 3
     }
 }

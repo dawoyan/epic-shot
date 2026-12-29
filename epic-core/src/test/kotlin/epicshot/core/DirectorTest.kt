@@ -4,6 +4,9 @@ import epicshot.core.decide.Director
 import epicshot.core.decide.DirectorConfig
 import epicshot.core.decide.Observation
 import epicshot.core.decide.Step
+import epicshot.core.detect.Box
+import epicshot.core.detect.PetScorer
+import epicshot.core.detect.SeenObject
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.score.BestOfScorer
@@ -32,7 +35,7 @@ class Session(config: DirectorConfig = directorConfig(), private val modelMs: Lo
     var outcomeMs = 1000L
 
     private var pending: Pair<Long, Observation>? = null
-    private var answer: Pair<Long, Look?>? = null
+    private var answer: Pair<Long, Observation>? = null
 
     fun run(ms: Long, seen: (Long) -> Observation?): Session {
         val end = now + ms
@@ -40,18 +43,17 @@ class Session(config: DirectorConfig = directorConfig(), private val modelMs: Lo
             now += 100
             pending?.takeIf { now >= it.first }?.let { director.onObservation(it.second, now, taste); pending = null }
             if (pending == null) seen(now)?.let { pending = now + modelMs to it }
-            answer?.takeIf { now >= it.first }?.let { answer = null; director.onOutcome(outcome, it.second) }
+            answer?.takeIf { now >= it.first }?.let { answer = null; director.onOutcome(outcome, it.second.look, it.second.pet) }
             val step: Step = director.onFrame(now, ready, gemma = gemma)
             if (step.reportNotReady) reports += now
             if (step.fire) {
                 check(answer == null) { "two sequences at once" }
                 fires += now
-                answer = now + outcomeMs to pendingLook
+                answer = now + outcomeMs to seen(now)!!
             }
         }
         return this
     }
-    var pendingLook: Look? = null
 }
 
 fun face(value: Float) = { t: Long -> Observation(t, mapOf(Signal.FACE to value)) }
@@ -146,5 +148,40 @@ class DirectorTest {
     @Test fun otherDetectorsDoNotWaitForGemma() {
         val s = Session().also { it.gemma = null } // It never answers.
         assertEquals(1, s.run(3000, face(0f)).run(3000, face(1f)).fires.size)
+    }
+
+    @Test fun neutralGroupNeverFiresInAnyPreset() {
+        for (amount in Amount.entries) {
+            val s = Session(directorConfig(amount.trigger))
+            // They come into view again and again, so the trend rises quickly each time.
+            s.run(60_000) { t -> Observation(t, if (t % 5000 < 2500) mapOf(Signal.PEOPLE to 0.35f, Signal.FACE to 0f) else emptyMap()) }
+            assertEquals("$amount", emptyList<Long>(), s.fires)
+        }
+    }
+
+    @Test fun aSleepingPetGivesOnePhotoUntilItMoves() {
+        val frame = Box(0f, 0f, 1f, 1f)
+        val room = Look(floatArrayOf(1f, 0.2f, 0.1f), null) // The same room looks the same wherever the cat lies.
+        val scorer = PetScorer()
+        fun cat(x: Float) = { t: Long ->
+            // The models lose it for a moment now and then.
+            val pets = if (t % 9000 < 300) emptyList() else listOf(SeenObject("cat", 0.8f, Box(x - 0.2f, 0.4f, x + 0.2f, 0.8f)))
+            val value = scorer.score(t, pets, frame)
+            Observation(t, if (value == null) emptyMap() else mapOf(Signal.PET to value), room, scorer.bestBox)
+        }
+        for (amount in Amount.entries) {
+            val s = Session(directorConfig(amount.trigger)).run(120_000, cat(0.3f))
+            assertEquals("$amount", 1, s.fires.size)
+            s.run(20_000, cat(0.7f))
+            assertEquals("$amount, another place", 2, s.fires.size)
+        }
+    }
+
+    @Test fun aNewSmileFiresInAnUnchangedScene() {
+        val look = Look(floatArrayOf(1f, 0f), null)
+        fun seen(face: Float) = { t: Long -> Observation(t, mapOf(Signal.PEOPLE to 1f, Signal.FACE to face), look) }
+        val s = Session().run(30_000, seen(0f))
+        assertEquals(1, s.fires.size)
+        assertEquals(2, s.run(3000, seen(1f)).fires.size)
     }
 }
