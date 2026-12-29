@@ -155,11 +155,8 @@ private fun ScoreGraph(samples: List<Sample>, high: Float, low: Float) {
 }
 
 fun Signal.label() = when (this) {
-    Signal.MOTION -> "Motion"
-    Signal.BURST -> "Sudden change"
     Signal.FACE -> "Smile or laugh"
     Signal.POSE -> "Jump, hands up"
-    Signal.OBJECT -> "Subject in view"
     Signal.PET -> "Pet position"
     Signal.PEOPLE -> "People together"
     Signal.FUNNY -> "Funny face"

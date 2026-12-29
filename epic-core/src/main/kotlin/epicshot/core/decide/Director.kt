@@ -5,7 +5,7 @@ import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.remote.FocusWish
 import epicshot.core.score.Score
-import epicshot.core.score.Scorer
+import epicshot.core.score.bestOf
 import epicshot.core.taste.Look
 import epicshot.core.taste.Taste
 import epicshot.core.trigger.Decision
@@ -17,9 +17,6 @@ import kotlin.math.hypot
 data class DirectorConfig(
     val trigger: TriggerConfig,
     val active: Set<Signal>,
-    val scorer: Scorer,
-    /** Nothing is decided while the models have no recent result. */
-    val waitForModels: Boolean = true,
 )
 
 /** What the models found in one picture. */
@@ -107,22 +104,21 @@ class Director(config: DirectorConfig) {
 
     /**
      * Call for every frame. [ready] says whether the Sony would obey, always true in a dry run.
-     * [busy] is true while someone else uses it, such as a test shot. [gemma] is its recent answer as a signal. [extra] are signals that do not come from the models.
+     * [busy] is true while someone else uses it, such as a test shot. [gemma] is its recent answer as a signal.
      * [mayHoldFocus] is false when that is switched off or not a good idea now.
      */
     @Synchronized fun onFrame(
-        nowMs: Long, ready: Boolean, busy: Boolean = false, gemma: Float? = null,
-        extra: Map<Signal, Float> = emptyMap(), mayHoldFocus: Boolean = false,
+        nowMs: Long, ready: Boolean, busy: Boolean = false, gemma: Float? = null, mayHoldFocus: Boolean = false,
     ): Step {
         val seen = latest?.takeIf { nowMs - it.timeMs <= pace.ageLimitMs }
         // Not touched during a sequence, which needs the held button and releases it itself.
         if (!firing) holdFocus = focusWish.update(nowMs, mayHoldFocus, seen?.subject == true, last.decision.state == TriggerState.ARMED)
         // While the models lag behind there is no news. Taking that for "nobody smiles" would end the moment.
-        if (seen == null && config.waitForModels)
+        if (seen == null)
             return Step(last.signals, last.score, last.decision.copy(fire = false), fire = false, holdFocus = holdFocus).also { last = it }
 
-        val signals = judged((seen?.signals.orEmpty() + extra).filterKeys { it in config.active }, gemma)
-        val score = config.scorer.score(signals)
+        val signals = judged(seen.signals.filterKeys { it in config.active }, gemma)
+        val score = bestOf(signals)
         val decision = policy.onScore(nowMs, score.total, canFire = ready && !busy && !firing)
         if (decision.fire) firing = true
         val missed = decision.wanted && !ready && !firing && reportedNotReadyMs.let { it == null || nowMs - it >= NOT_READY_EVERY_MS }

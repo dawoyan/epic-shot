@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.content.res.Configuration
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -33,11 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.staacks.alpharemote.camera.CameraActionPreset
@@ -107,7 +104,6 @@ class AlphaRemoteService : CompanionDeviceService() {
         private const val EXPOSURE_START_TIMEOUT = 5000L
 
         private var pendingActionSteps = LinkedList<CameraActionStep>()
-        var broadcastControl = false
     }
 
     override fun onCreate() {
@@ -137,19 +133,9 @@ class AlphaRemoteService : CompanionDeviceService() {
         val settingsStore = SettingsStore(application)
         notificationUI = notificationUI ?: (NotificationUI(applicationContext).also { notificationUI ->
             scope.launch {
-                settingsStore.customButtonSettings.stateIn(
-                    scope = this,
-                    started = SharingStarted.WhileSubscribed(5000),
-                    initialValue = SettingsStore.CustomButtonSettings(null, 1.0f)
-                ).collectLatest {
-                    notificationUI.updateCustomButtons(it.customButtonList, it.scale)
-                }
-            }
-            scope.launch {
                 settingsStore.permissions.collectLatest {
                     if (it.notification) //Refresh notification if notification permission has been granted after it was not granted previously
                         notificationUI.updateNotification()
-                    broadcastControl = it.broadcastControl
                 }
             }
         })
@@ -335,17 +321,6 @@ class AlphaRemoteService : CompanionDeviceService() {
         }
 
         return START_NOT_STICKY
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        scope.launch {
-            SettingsStore(application).getCustomButtonList().let { customButtonList ->
-                SettingsStore(application).getNotificationButtonSize()?.let { notificationButtonSize ->
-                    notificationUI?.updateCustomButtons(customButtonList, notificationButtonSize)
-                }
-            }
-        }
     }
 
     @Synchronized

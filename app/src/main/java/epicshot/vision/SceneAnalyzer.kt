@@ -55,7 +55,6 @@ class SceneReader(private val context: Context) : AutoCloseable {
             (objects ?: ObjectFinder(context).also { objects = it }).find(picture, timeMs)
         }.orEmpty() else emptyList()
 
-        if (Signal.OBJECT in wanted) found.maxOfOrNull { it.confidence }?.let { signals[Signal.OBJECT] = it }
         if (Signal.PET in wanted)
             pets.score(timeMs, found.filter { it.name in PETS }, sonyFrame)?.let { signals[Signal.PET] = it }
         val people = found.filter { it.name == PERSON }.map { it.box }
@@ -107,7 +106,7 @@ class SceneReader(private val context: Context) : AutoCloseable {
         )
     }
 
-    /** One failing model must not stop the others or the motion trigger. */
+    /** One failing model must not stop the others. */
     private fun <T> attempt(name: String, block: () -> T?): T? {
         if (name in broken) return null
         return try {
@@ -128,7 +127,7 @@ class SceneReader(private val context: Context) : AutoCloseable {
 
     private companion object {
         // Faces too: people are the hint where to look for small faces.
-        val NEED_OBJECTS = setOf(Signal.OBJECT, Signal.PET, Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.GEMMA)
+        val NEED_OBJECTS = setOf(Signal.PET, Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.GEMMA)
         val NEED_FACES = setOf(Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.GEMMA)
     }
 }
@@ -181,7 +180,7 @@ class SceneAnalyzer(
     }
 
     private companion object {
-        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE, Signal.FUNNY, Signal.GEMMA)
+        val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.PET, Signal.PEOPLE, Signal.FUNNY, Signal.GEMMA)
     }
 }
 

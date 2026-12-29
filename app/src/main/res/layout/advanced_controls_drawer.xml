@@ -30,23 +30,11 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"/>
 
-        <!-- Custom buttons -->
-
-        <androidx.constraintlayout.widget.ConstraintLayout
-            android:id="@+id/custom_buttons"
-            android:layout_width="match_parent"
-            android:padding="10dp"
-            android:layout_height="@dimen/custom_button_height_in_activity"
-            app:layout_constraintTop_toBottomOf="@+id/handlebar"
-            android:orientation="horizontal"
-            android:background="?attr/colorCustomButtonBG"
-            />
-
         <com.google.android.material.divider.MaterialDivider
             android:id="@+id/dividerAboveBulb"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:layout_constraintTop_toBottomOf="@id/custom_buttons" />
+            app:layout_constraintTop_toBottomOf="@+id/handlebar" />
 
         <androidx.core.widget.NestedScrollView
             android:layout_width="0dp"

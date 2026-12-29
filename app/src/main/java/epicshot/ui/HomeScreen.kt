@@ -37,7 +37,6 @@ import epicshot.service.EpicSession
 import epicshot.service.RunState
 import epicshot.service.label
 import epicshot.settings.EpicConfig
-import epicshot.settings.Mode
 import kotlinx.coroutines.launch
 
 @Composable
@@ -139,11 +138,17 @@ fun HomeScreen(
             }
         }
 
-        Choice(
-            "Shoot when", c.mode == Mode.PEOPLE_AND_PETS, "People and pets", "Custom mix",
-            if (c.mode == Mode.PEOPLE_AND_PETS) "Anyone smiles, laughs, makes a funny face, jumps or raises both hands, a group looks at the camera, people are close together, or a pet is whole, centred and still"
-            else "The weighted score from Settings is high enough",
-        ) { first -> session.scope.launch { session.settings.save(c.copy(mode = if (first) Mode.PEOPLE_AND_PETS else Mode.CUSTOM)) } }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Shoots when", style = MaterialTheme.typography.titleMedium)
+                val moments = listOf(
+                    Signal.FACE to "somebody smiles or laughs", Signal.FUNNY to "somebody makes a funny face",
+                    Signal.POSE to "somebody jumps or raises both hands", Signal.PEOPLE to "people hug, or a group smiles at the camera",
+                    Signal.PET to "a pet is whole, centred and still", Signal.GEMMA to "Gemma likes the moment",
+                ).filter { it.first in c.activeSignals }.map { it.second }
+                Text(moments.joinToString(", ").replaceFirstChar(Char::uppercase).ifEmpty { "Every detector is switched off in Settings" } + ".", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -229,7 +234,7 @@ fun HomeScreen(
                         Text("Gemma", style = MaterialTheme.typography.titleMedium)
                         Text(gemmaText(useGemma, phone, gemma))
                     }
-                    if (c.mode == Mode.PEOPLE_AND_PETS) Switch(useGemma, { on ->
+                    Switch(useGemma, { on ->
                         session.scope.launch {
                             session.settings.save(c.copy(disabled = if (on) c.disabled - Signal.GEMMA else c.disabled + Signal.GEMMA))
                         }

@@ -78,7 +78,6 @@ dependencies {
     implementation(libs.androidx.navigation.fragment.ktx)
     implementation(libs.androidx.navigation.ui.ktx)
     implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.recyclerview)
     testImplementation(libs.junit)
     // Android only has empty stubs of it in unit tests.
     testImplementation(libs.json)

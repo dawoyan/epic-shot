@@ -38,7 +38,6 @@ import epicshot.core.decide.Step
 import epicshot.core.decide.USUAL_SHUTTER_MS
 import epicshot.core.decide.freshest
 import epicshot.core.detect.Box
-import epicshot.core.detect.MotionDetector
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
@@ -56,7 +55,6 @@ import epicshot.ui.label
 import epicshot.vision.SceneAnalyzer
 import epicshot.vision.SceneReader
 import epicshot.vision.toJpeg
-import epicshot.vision.toLumaFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -169,14 +167,13 @@ class EpicService : LifecycleService() {
             session.config.filterNotNull().first()
             launch {
                 session.config.filterNotNull().collect { config ->
-                    // The motion history stays valid when a setting changes, so the detector is kept.
                     val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::onPicture).also { sceneAnalyzer = it }
                     scene.enabled = config.activeSignals
                     scene.sonyFrame = Box.centered(config.sonyView)
                     val director = director?.apply { configure(config.director) } ?: Director(config.director).also { director = it }
                     // Not only with the next frame, which may never come.
                     if (!mayHoldFocus(config)) focusWanted.value = false
-                    pipeline = Pipeline(config, pipeline?.motion ?: MotionDetector(), scene, director)
+                    pipeline = Pipeline(config, scene, director)
                 }
             }
             launch {
@@ -362,13 +359,13 @@ class EpicService : LifecycleService() {
         val current = pipeline ?: return@use
         if (!throttle.accept(now, session.state.value.fps.coerceAtLeast(1))) return@use
 
-        // The models are slower than the motion detector and run beside it on the newest frame.
+        // The models run on their own thread, always on the newest frame.
         current.scene.offer(image, now)
         val reading = current.scene.reading
         val dryRun = current.config.dryRun
         val step = current.director.onFrame(
             now, ready = dryRun || session.remote.status.value is RemoteStatus.Ready, busy = session.firing,
-            gemma = judge.signal(now, reading?.look), extra = current.motion.analyze(image.toLumaFrame(now)),
+            gemma = judge.signal(now, reading?.look),
             mayHoldFocus = mayHoldFocus(current.config),
         )
         focusWanted.value = step.holdFocus
@@ -431,7 +428,7 @@ class EpicService : LifecycleService() {
         }
     }
 
-    private class Pipeline(val config: EpicConfig, val motion: MotionDetector, val scene: SceneAnalyzer, val director: Director)
+    private class Pipeline(val config: EpicConfig, val scene: SceneAnalyzer, val director: Director)
 
     private fun notificationText(state: SessionState, remote: RemoteStatus, config: EpicConfig?): Pair<String, String> {
         val dryRun = config?.dryRun != false
@@ -476,7 +473,7 @@ class EpicService : LifecycleService() {
         private const val TAG = "epicshot"
         private const val CHANNEL = "epicshot"
         private const val NOTIFICATION_ID = 4711
-        /** Larger than motion needs, so that a face a few metres away still has enough detail. */
+        /** So that a face a few metres away still has enough detail. */
         private val ANALYSIS_SIZE = Size(1280, 960)
         private const val STALL_MS = 6000L
         private const val LOW_BATTERY_PERCENT = 15

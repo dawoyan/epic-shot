@@ -25,7 +25,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class VisionModelsTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val all = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE)
+    private val all = setOf(Signal.FACE, Signal.POSE, Signal.PET, Signal.PEOPLE)
     private val frame = Box.centered(0.9f)
 
     /** A 1280x960 picture, as from the camera, with the photo drawn [height] pixels high at the given centre. */

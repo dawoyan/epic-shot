@@ -8,27 +8,15 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import epicshot.core.decide.DirectorConfig
 import epicshot.core.detect.Signal
 import epicshot.core.remote.FireOptions
-import epicshot.core.score.BestOfScorer
-import epicshot.core.score.EpicScorer
-import epicshot.core.score.Scorer
 import epicshot.core.trigger.TriggerConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-enum class Mode {
-    /** A smile, a people moment or a well placed pet fires on its own. Movement of the scene never does. */
-    PEOPLE_AND_PETS,
-    /** The weighted average of everything that is switched on. */
-    CUSTOM,
-}
-
 data class EpicConfig(
-    val mode: Mode = Mode.PEOPLE_AND_PETS,
     val frontCamera: Boolean = true,
     /** How much of the phone's picture the Sony sees, as a share of its width and height. */
     val sonyView: Float = 0.7f,
@@ -40,36 +28,18 @@ data class EpicConfig(
     val fire: FireOptions = FireOptions(),
     /** Keep the Sony focused while somebody is in view. */
     val focusInAdvance: Boolean = false,
-    val weights: Map<Signal, Float> = DEFAULT_WEIGHTS,
     val disabled: Set<Signal> = OFF_AT_FIRST,
 ) {
-    /** The signals that take part in the score. */
-    val activeSignals: Set<Signal>
-        get() = when (mode) {
-            Mode.PEOPLE_AND_PETS -> PEOPLE_AND_PETS_SIGNALS + listOfNotNull(Signal.TASTE.takeIf { nice })
-            Mode.CUSTOM -> weights.filterValues { it > 0f }.keys - listOfNotNull(Signal.TASTE.takeIf { !nice }).toSet()
-        } - disabled
+    /** The signals that can fire. */
+    val activeSignals: Set<Signal> get() = Signal.entries.filterTo(mutableSetOf()) { it !in disabled && (nice || it != Signal.TASTE) }
 
-    val scorer: Scorer
-        get() = when (mode) {
-            Mode.PEOPLE_AND_PETS -> BestOfScorer(activeSignals)
-            Mode.CUSTOM -> EpicScorer(weights.filterKeys { it in activeSignals })
-        }
-
-    val director get() = DirectorConfig(trigger, activeSignals, scorer, waitForModels = mode == Mode.PEOPLE_AND_PETS)
+    val director get() = DirectorConfig(trigger, activeSignals)
 
     companion object {
         /** How long the shutter is held for "Burst". Start value. */
         const val BURST_MS = 600L
         /** Its limits are only estimates, so it takes photos of speaking people too. */
         val OFF_AT_FIRST = setOf(Signal.FUNNY)
-        val DEFAULT_WEIGHTS = mapOf(
-            Signal.MOTION to 0.5f, Signal.BURST to 0.3f, Signal.FACE to 0.4f, Signal.POSE to 0.4f, Signal.OBJECT to 0.1f,
-            Signal.PET to 0.4f, Signal.PEOPLE to 0.4f,
-            Signal.FUNNY to 0.4f, Signal.GEMMA to 0.4f, Signal.TASTE to 0.4f,
-        )
-        val PEOPLE_AND_PETS_SIGNALS =
-            setOf(Signal.FACE, Signal.FUNNY, Signal.PEOPLE, Signal.POSE, Signal.PET, Signal.GEMMA)
     }
 }
 
@@ -87,6 +57,7 @@ private class Migration(private val context: Context) : DataMigration<Preference
 
 private val SETTINGS_VERSION = longPreferencesKey("settings_version")
 private const val LATEST = 3L
+private val REMOVED = setOf("enabled_MOTION", "enabled_BURST", "enabled_OBJECT")
 
 /** [updated] is false on a new install. */
 internal fun migrated(old: Preferences, updated: Boolean): Preferences = old.toMutablePreferences().also { p ->
@@ -94,6 +65,8 @@ internal fun migrated(old: Preferences, updated: Boolean): Preferences = old.toM
     // Funny faces were on until 0.5. Somebody who never changed a setting keeps them as well.
     val funny = booleanPreferencesKey("enabled_${Signal.FUNNY.name}")
     if (updated && p[funny] == null) p[funny] = true
+    // Custom mix, its weights and its motion detector are gone. Whoever used it goes on with "People and pets".
+    old.asMap().keys.filter { it.name == "mode" || it.name.startsWith("weight_") || it.name in REMOVED }.forEach { p -= it }
 }
 
 class EpicSettings(context: Context) {
@@ -104,7 +77,6 @@ class EpicSettings(context: Context) {
         // Until 0.4.0 the limit was often lowered because Dry run hid that smiles were found. Start again from Normal.
         val tuned = p[TRIGGER_VERSION] == 2L
         EpicConfig(
-            mode = Mode.entries.firstOrNull { it.name == p[MODE] } ?: d.mode,
             frontCamera = p[FRONT_CAMERA] ?: d.frontCamera,
             sonyView = p[SONY_VIEW] ?: d.sonyView,
             dryRun = p[DRY_RUN] ?: d.dryRun,
@@ -123,14 +95,12 @@ class EpicSettings(context: Context) {
                 holdMs = p[HOLD] ?: d.fire.holdMs,
             ),
             focusInAdvance = p[FOCUS_IN_ADVANCE] ?: d.focusInAdvance,
-            weights = Signal.entries.associateWith { p[weightKey(it)] ?: d.weights[it] ?: 0f },
             disabled = Signal.entries.filterTo(mutableSetOf()) { !(p[enabledKey(it)] ?: (it !in d.disabled)) },
         )
     }
 
     suspend fun save(c: EpicConfig) {
         store.edit { p ->
-            p[MODE] = c.mode.name
             p[FRONT_CAMERA] = c.frontCamera
             p[SONY_VIEW] = c.sonyView
             p[DRY_RUN] = c.dryRun
@@ -146,18 +116,13 @@ class EpicSettings(context: Context) {
             p[FOCUS_TIMEOUT] = c.fire.focusTimeoutMs
             p[HOLD] = c.fire.holdMs
             p[FOCUS_IN_ADVANCE] = c.focusInAdvance
-            Signal.entries.forEach {
-                p[weightKey(it)] = c.weights[it] ?: 0f
-                p[enabledKey(it)] = it !in c.disabled
-            }
+            Signal.entries.forEach { p[enabledKey(it)] = it !in c.disabled }
         }
     }
 
-    private fun weightKey(s: Signal) = floatPreferencesKey("weight_${s.name}")
     private fun enabledKey(s: Signal) = booleanPreferencesKey("enabled_${s.name}")
 
     private companion object {
-        val MODE = stringPreferencesKey("mode")
         val FRONT_CAMERA = booleanPreferencesKey("front_camera")
         val SONY_VIEW = floatPreferencesKey("sony_view")
         val DRY_RUN = booleanPreferencesKey("dry_run")

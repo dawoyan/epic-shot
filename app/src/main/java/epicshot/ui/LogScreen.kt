@@ -81,7 +81,7 @@ fun RecordRow(record: TriggerRecord) {
             color = if (record.outcome in GOOD) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
         )
         val details = listOfNotNull(
-            if (record.parts.isEmpty()) "Test shot" else "Score %.2f".format(record.score),
+            if (record.parts.isEmpty() && record.removedParts.isEmpty()) "Test shot" else "Score %.2f".format(record.score),
             record.firedBy.joinToString { it.label() }.ifEmpty { null },
             record.focusMs?.let { "focus $it ms" },
             record.focusHeldMs?.let { "focus held %.1f s before".format(it / 1000f) },

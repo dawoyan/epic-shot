@@ -8,6 +8,7 @@ import epicshot.core.remote.FireOptions
 import epicshot.core.remote.FireResult
 import epicshot.core.remote.RemoteStatus
 import epicshot.core.remote.SequencedCameraRemote
+import epicshot.core.score.bestOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -70,7 +71,7 @@ class RemoteAndLogTest {
 
     @Test fun csvRoundTrip() {
         val record = TriggerRecord(
-            1_798_000_000_123, 0.625f, mapOf(Signal.MOTION to 0.5f, Signal.BURST to 0.125f), Outcome.SHOT, 150, 210,
+            1_798_000_000_123, 0.625f, mapOf(Signal.FACE to 0.5f, Signal.PET to 0.125f), Outcome.SHOT, 150, 210,
         )
         assertEquals(record, TriggerRecord.fromCsv(record.toCsv()))
         assertEquals(TriggerRecord.CSV_HEADER.split(",").size, record.toCsv().split(",").size)
@@ -78,5 +79,22 @@ class RemoteAndLogTest {
         assertEquals(dry, TriggerRecord.fromCsv(dry.toCsv()))
         assertNull(TriggerRecord.fromCsv(TriggerRecord.CSV_HEADER))
         assertNull(TriggerRecord.fromCsv("2026-01-01T0"))
+    }
+
+    @Test fun oldLinesWithRemovedDetectorsLoad() {
+        val line = "2026-12-01T10:00:00Z,5,0.700,MOTION+FACE,MOTION=0.500 FACE=0.200 BURST=0.010,SHOT,400,900"
+        val old = TriggerRecord.fromCsv(line)!!
+        assertEquals(mapOf(Signal.FACE to 0.2f), old.parts)
+        assertEquals(setOf("MOTION", "BURST"), old.removedParts.keys)
+        assertEquals(Outcome.SHOT, old.outcome)
+        assertEquals(old, TriggerRecord.fromCsv(old.toCsv()))
+        assertEquals("nothing is lost", 0.5f, TriggerRecord.fromCsv("x,5,0.7,MOTION,MOTION=0.500,SHOT,,")!!.removedParts["MOTION"])
+    }
+
+    @Test fun theStrongestSignalDecides() {
+        assertEquals(mapOf(Signal.PET to 0.9f), bestOf(mapOf(Signal.FACE to 0.1f, Signal.PET to 0.9f)).parts)
+        assertEquals(0.8f, bestOf(mapOf(Signal.FACE to 0.8f, Signal.PET to Float.NaN)).total)
+        assertEquals(1f, bestOf(mapOf(Signal.FACE to 3f)).total)
+        assertEquals(0f, bestOf(emptyMap()).total)
     }
 }

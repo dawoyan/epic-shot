@@ -18,6 +18,8 @@ data class TriggerRecord(
     val id: Long? = null,
     /** How long the focus was held in advance. Null when it was not. */
     val focusHeldMs: Long? = null,
+    /** Of detectors that no longer exist, from old lines. */
+    val removedParts: Map<String, Float> = emptyMap(),
 ) {
     /** The detectors that contributed noticeably, strongest first. */
     val firedBy: List<Signal> get() = parts.filterValues { it >= 0.05f }.entries.sortedByDescending { it.value }.map { it.key }
@@ -26,8 +28,8 @@ data class TriggerRecord(
         Instant.ofEpochMilli(epochMs).toString(),
         epochMs.toString(),
         number(score),
-        firedBy.joinToString("+") { it.name },
-        parts.entries.joinToString(" ") { "${it.key.name}=${number(it.value)}" },
+        (firedBy.map { it.name } + removedParts.filterValues { it >= 0.05f }.keys).joinToString("+"),
+        (parts.mapKeys { it.key.name } + removedParts).entries.joinToString(" ") { "${it.key}=${number(it.value)}" },
         outcome.name,
         focusMs?.toString().orEmpty(),
         shutterMs?.toString().orEmpty(),
@@ -43,13 +45,16 @@ data class TriggerRecord(
         /** Null for a line that is damaged or not a record. */
         fun fromCsv(line: String): TriggerRecord? = runCatching {
             val f = line.split(",")
+            val values = f[4].split(" ").filter { it.isNotEmpty() }.associate {
+                val (name, value) = it.split("=")
+                name to value.toFloat()
+            }
+            val known = Signal.entries.associateBy { it.name }
             TriggerRecord(
                 epochMs = f[1].toLong(),
                 score = f[2].toFloat(),
-                parts = f[4].split(" ").filter { it.isNotEmpty() }.associate {
-                    val (name, value) = it.split("=")
-                    Signal.valueOf(name) to value.toFloat()
-                },
+                parts = values.filterKeys { it in known }.mapKeys { known.getValue(it.key) },
+                removedParts = values.filterKeys { it !in known },
                 outcome = Outcome.valueOf(f[5]),
                 focusMs = f[6].toLongOrNull(),
                 shutterMs = f[7].toLongOrNull(),

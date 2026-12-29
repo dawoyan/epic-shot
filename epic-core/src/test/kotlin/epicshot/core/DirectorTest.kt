@@ -10,7 +10,6 @@ import epicshot.core.detect.PetScorer
 import epicshot.core.detect.SeenObject
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
-import epicshot.core.score.BestOfScorer
 import epicshot.core.taste.Look
 import epicshot.core.taste.Taste
 import epicshot.core.trigger.Amount
@@ -20,8 +19,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-private val ACTIVE = setOf(Signal.FACE, Signal.PEOPLE, Signal.PET, Signal.GEMMA, Signal.TASTE)
-fun directorConfig(trigger: TriggerConfig = Amount.NORMAL.trigger) = DirectorConfig(trigger, ACTIVE, BestOfScorer(ACTIVE))
+private val ACTIVE = setOf(Signal.FACE, Signal.POSE, Signal.PEOPLE, Signal.PET, Signal.GEMMA, Signal.TASTE)
+fun directorConfig(trigger: TriggerConfig = Amount.NORMAL.trigger) = DirectorConfig(trigger, ACTIVE)
 
 /** Runs a session at 10 frames per second with a pretend clock. */
 class Session(config: DirectorConfig = directorConfig(), private val modelMs: Long = 100, private val taste: Taste = Taste(emptyList(), emptyList()),
