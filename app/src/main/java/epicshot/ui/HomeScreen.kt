@@ -145,7 +145,7 @@ fun HomeScreen(
                     Signal.FACE to "somebody smiles or laughs", Signal.FUNNY to "somebody makes a funny face",
                     Signal.POSE to "somebody jumps or raises both hands", Signal.PEOPLE to "people hug, or a group smiles at the camera",
                     Signal.PET to "a pet is whole, centred and still", Signal.GEMMA to "Gemma likes the moment",
-                ).filter { it.first in c.activeSignals }.map { it.second }
+                ).filter { it.first in c.activeSignals && (it.first != Signal.GEMMA || phone.filesAllowed && phone.gemmaFound) }.map { it.second }
                 Text(moments.joinToString(", ").replaceFirstChar(Char::uppercase).ifEmpty { "Every detector is switched off in Settings" } + ".", style = MaterialTheme.typography.bodySmall)
             }
         }

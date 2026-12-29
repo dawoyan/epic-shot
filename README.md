@@ -4,24 +4,22 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.5.1:** tested in an Android 14 emulator with photos of a smiling person and a cat. Pairing and Test shot work with a real α7 III. So do automatic shots. In the first real session 19 of 25 triggers gave a photo, the other 6 got no focus.
+**State of 0.6.0:** tested in an Android 14 emulator with photos of a smiling person and a cat. The new version has not been tested with a real α7 III yet. With 0.4.0, pairing, Test shot and automatic shots worked on the real camera: 19 of 25 triggers gave a photo, the other 6 got no focus. What changed and what is still open is in [docs/epic-shot-0.6.0-report.md](docs/epic-shot-0.6.0-report.md).
 
 ## What it shoots
 
-**People and pets** (default): each of these can fire on its own. Movement of the scene never does.
+Each of these can fire on its own. Movement of the scene never does, and neither does a face that only looks at the camera.
 
 | Signal | High when |
 | --- | --- |
-| Smile or laugh | Anyone smiles with open eyes, or laughs |
-| Funny face | Wide open or crooked mouth, pout, puffed cheeks, wrinkled nose, a wink. The limits are first estimates |
-| People together | Two or more people all look at the camera, or two people overlap as in a hug |
+| Smile or laugh | Somebody smiles with open eyes, or laughs. In a group it waits up to 3 seconds for the others to look and smile too |
+| Funny face (experimental) | Wide open or crooked mouth, pout, puffed cheeks, wrinkled nose, a wink. Off in a new installation, on after an update |
+| People together | Two or more people look at the camera and somebody smiles, or two people overlap as in a hug |
 | Jump, hands up | Both hands above the head, or a body moving fast |
 | Pet position | A pet is whole, large enough, near the middle and holding still |
 | Gemma | Gemma says the picture shows a moment worth a photo (optional, see below) |
 
 Only what lies in the dashed frame on **Live** counts. It stands for what the Sony sees.
-
-**Custom mix:** the weighted average of all detectors, including motion, sudden change and "subject in view". Detectors without a subject in view are left out of the average.
 
 The models are from Google MediaPipe (Apache 2.0) and run on the phone. The app has no network permission.
 
@@ -29,7 +27,7 @@ The models are from Google MediaPipe (Apache 2.0) and run on the phone. The app 
 
 Epic Shot can also ask Gemma 4 E2B about the scene. It opens the model file that other apps on the phone share, `Documents/Shared/gemma-4-e2b.litertlm`, and only reads it. Android's "All files access" is needed for that.
 
-The fast detectors never wait for Gemma, because a smile is over before it answers. Its yes is one more signal that can fire, for moments the other detectors do not know. An answer that took more than 10 seconds does not fire. Gemma runs in its own process, only when someone is in the picture, and pauses while the phone is hot or its battery low. It needs several GB of memory while running.
+The fast detectors never wait for Gemma, because a smile is over before it answers. Its yes is one more signal that can fire, for moments the other detectors do not know. An answer that took more than 10 seconds does not fire. If Gemma hangs or crashes, it is started again after a pause, and Home says so. Gemma runs in its own process, only when someone is in the picture, and pauses while the phone is hot or its battery low. It needs several GB of memory while running.
 
 ## Why no photo?
 
@@ -39,14 +37,22 @@ The card at the top of **Home** and **Live** says what prevents photos and what 
 
 **Fewer**, **Normal** or **More** on Home sets how clear a moment must be and how long to wait between photos. A moment only ends when its score stays low for 1.5 seconds, so a face that is lost for an instant does not start a new one. If the Sony finds no focus, the app tries once more while the moment lasts.
 
+## One or Burst, and focus in advance
+
+**Photos per moment** on Home: *One* presses the shutter briefly, *Burst* holds it for 0.6 seconds. Burst only makes a difference when the Sony is set to continuous shooting.
+
+**Focus in advance** is off at first. When it is on, the Sony already focuses (a half press) while a person or a pet is in the dashed frame, so the photo should come sooner. It lets go 2 seconds after they leave, and focuses again every 10 seconds. It uses more of the camera's battery. The Log shows the usual time to the shutter with and without it, so you can compare.
+
 ## Nice poses and views, and your taste
 
-**Nice pose or view** on Home is off at first. When it is on, Gemma decides alone whether a pose or a view is worth a photo, with no smile needed. Its answer takes some seconds, so this suits poses that are held and views, not quick moments. The app does not shoot if the picture has changed since Gemma saw it, and it does not shoot the same pose or view twice in a row.
+**Nice pose or view** on Home is off at first. When it is on, Gemma is also asked whether a pose or a view is worth a photo, with no smile needed, in addition to the usual moments. Its answer takes some seconds, so this suits poses that are held and views, not quick moments. The app does not shoot if the picture has changed since Gemma saw it, and it does not shoot the same pose or view twice in a row.
 
-At each trigger the phone keeps its own picture (the part the Sony should see, from the analysis stream, so smaller than a normal photo). On **Photos** you like or dislike it. After 10 ratings, with at least 3 of each kind, new pictures are compared with the rated ones by scene, posture and expression:
+At each trigger the phone keeps its own picture (the part the Sony should see, from the analysis stream, so smaller than a normal photo). A second picture shows the moment when the shutter fired. On **Photos** you see both, with the result, and like or dislike it. After a dislike you can say why; *Wrong timing* and *Just a bad picture* do not teach the app anything about the scene. After 10 ratings, with at least 3 of each kind, new pictures are compared with the rated ones by scene, posture and expression:
 
 - One that looks like your disliked pictures is held back, also when someone smiles.
 - One that looks like your liked pictures can trigger by itself while **Nice pose or view** is on.
+
+When the app misses a moment, press **I wanted this** on Live or in the notification. The app keeps small pictures of the last 5 seconds, and on Photos you choose the right one. It counts as a liked picture.
 
 This compares pictures; Gemma itself is not retrained. Pictures and ratings stay in the app's private storage and are not backed up. The newest 300 pictures are kept, ratings longer. **Keep only liked** deletes the disliked and unrated pictures, but the app still remembers what you disliked.
 
@@ -84,8 +90,8 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 
 1. Leave **Dry run** on and press **Start**. Open **Live**.
 2. Watch the score while nothing special happens. Set *Fire at score* clearly above that level.
-3. Let the action happen. If the red line in the graph comes too late, raise *Fire ahead by*. If it never comes, lower *Fire at score*.
-4. *Ready again below* must be higher than the quiet level, or the app only fires again after *Another photo while the moment lasts*.
+3. Let the action happen. If the red line in the graph comes too late, raise *Fire ahead by* (in Settings, Advanced). If it never comes, lower *Fire at score*.
+4. *Ready again below* (in Settings, Advanced) must be higher than the quiet level, or the app only fires again after *Another photo while the moment lasts*.
 5. Export the log as CSV to compare settings.
 6. Turn Dry run off. The log then shows how long focus and shutter took, which is a good start for *Fire ahead by*.
 
@@ -96,6 +102,8 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 | Test shot in AF-S, then in AF-C | "Shot" in the log. I am not certain AF-C reports focus the same way |
 | Test shot in MF | "No focus reported", and the camera is not left half-pressed |
 | "Focused, but no shot reported" appears | Raise *Hold the shutter for* to 100–200 ms |
+| Focus in advance on, several smiles | The camera focuses early, takes the photo, and is never left half-pressed |
+| Focus in advance with manual focus, or with the lens covered | A warning, and the camera is released |
 | Camera off for 10 s, then on, five times | It connects again and Test shot works each time |
 | 10 minutes with the phone's screen off | The trigger counter keeps rising |
 
@@ -110,11 +118,10 @@ The camera needs [firmware 3.00 or later](https://helpguide.sony.net/ilc/1720/v1
 - "People together" sees two people in front of each other as close together. Hugs have not been tested with photos.
 - Views without people or animals, such as sunsets, only count while **Nice pose or view** is on.
 - Small, distant faces are not found. In the test, a face of about 40 pixels in a 1280x960 picture still worked.
-- In Custom mix, wind in trees and moving shadows count as motion.
 - When the phone gets hot, the app analyses fewer frames.
 
 ## Structure
 
-- `epic-core`: plain Kotlin, no Android. Detector interface, motion detector, face and pose rules, scorer, trigger policy, fire sequence, fake camera, tests.
+- `epic-core`: plain Kotlin, no Android. Face, pose and pet rules, the class that decides (`decide/Director.kt`), trigger policy, fire sequence, learning, tests with a fake camera.
 - `app/…/epicshot`: camera analysis, foreground service, settings, screens, and the adapter to α-Remote (`remote/AlphaRemotePort.kt`).
-- `app/…/org/staacks/alpharemote`: α-Remote. Changes are marked "Epic Shot".
+- `app/…/org/staacks/alpharemote`: α-Remote. Changes are marked "Epic Shot" and listed in the report. Control by other apps and the custom button editor were removed in 0.6.0.

@@ -48,7 +48,7 @@ object Diagnostics {
             section("Results") {
                 val records = session.log.records.value
                 "Last ${records.size}: ${records.groupingBy { it.outcome }.eachCount()}\n" +
-                    "Median time to the shutter: ${medianShutterMs(records, held = false)} ms without focus in advance, ${medianShutterMs(records, held = true)} ms with it\n" +
+                    "Median time to the shutter: ${medianShutterMs(records, held = false)?.let { "$it ms" } ?: "none yet"} without focus in advance, ${medianShutterMs(records, held = true)?.let { "$it ms" } ?: "none yet"} with it\n" +
                     "Taste agreement: ${session.photos.taste.agreement()?.let { "${it.same} of ${it.of}" } ?: "fewer than ${Taste.MIN_FOR_AGREEMENT} ratings"}, " +
                     "dislike reasons: ${session.photos.photos.value.filter { it.rating < 0 }.groupingBy { it.dislike }.eachCount()}"
             }

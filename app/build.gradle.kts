@@ -15,8 +15,8 @@ android {
         applicationId = "com.dawoyan.epicshot"
         minSdk = 31
         targetSdk = 37
-        versionCode = 501 //0.5.1, based on alpharemote 1.5
-        versionName = "0.5.1"
+        versionCode = 600 //0.6.0, based on alpharemote 1.5
+        versionName = "0.6.0"
         ndk { abiFilters += "arm64-v8a" }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
