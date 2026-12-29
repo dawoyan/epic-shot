@@ -41,7 +41,7 @@ fun StatusCard(session: EpicSession, phone: PhoneState, onFix: (Fix) -> Unit) {
     val samples by session.samples.collectAsStateWithLifecycle()
     val c = config ?: return
     val running = state.run == RunState.RUNNING
-    val blockers = blockers(c.dryRun, phone.bluetoothAllowed, phone.paired, remote, records.firstOrNull()?.outcome)
+    val blockers = blockers(c.dryRun, phone.bluetoothAllowed, phone.paired, remote, records.firstOrNull()?.outcome, running && state.tooSlow)
     val good = blockers.isEmpty()
 
     Card(

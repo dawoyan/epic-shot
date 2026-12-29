@@ -81,6 +81,11 @@ fun LiveScreen(session: EpicSession, phone: PhoneState, modifier: Modifier, onFi
             )
         }
         ScoreGraph(samples, c.trigger.highThreshold, c.trigger.lowThreshold)
+        Text(
+            state.modelMs?.let { "%d ms per picture, %.1f results per second. Results count for %.1f s.".format(it, state.resultsPerSecond, state.ageLimitMs / 1000f) }
+                ?: "Measuring the speed of this phone.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text("Sees: " + (last?.seen?.ifEmpty { null } ?: "nobody"))
         c.activeSignals.forEach { signal ->
             val present = last?.signals?.get(signal)

@@ -50,6 +50,7 @@ class GemmaService : Service() {
             Log.e("epicshot", "Gemma failed", e)
             answer.putString(ERROR, "${e.javaClass.simpleName}: ${e.message?.take(400)}")
         }
+        answer.putLong(ID, message.data.getLong(ID))
         answer.putLong(TOOK_MS, SystemClock.elapsedRealtime() - started)
         runCatching { reply.send(Message.obtain(null, message.what).apply { data = answer }) }
     }
@@ -96,6 +97,7 @@ class GemmaService : Service() {
     }
 
     companion object {
+        const val ID = "id"
         const val MODEL = "model"
         const val JPEG = "jpeg"
         const val NICE = "nice"

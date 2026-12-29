@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import epicshot.core.decide.DirectorConfig
 import epicshot.core.detect.Signal
 import epicshot.core.remote.FireOptions
 import epicshot.core.score.BestOfScorer
@@ -51,6 +52,8 @@ data class EpicConfig(
             Mode.PEOPLE_AND_PETS -> BestOfScorer(activeSignals)
             Mode.CUSTOM -> EpicScorer(weights.filterKeys { it in activeSignals })
         }
+
+    val director get() = DirectorConfig(trigger, activeSignals, scorer, waitForModels = mode == Mode.PEOPLE_AND_PETS)
 
     companion object {
         val DEFAULT_WEIGHTS = mapOf(

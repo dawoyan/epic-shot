@@ -49,6 +49,12 @@ data class SessionState(
     /** Which phone camera is open, as it can differ from the wanted one. */
     val frontCamera: Boolean? = null,
     val focusFailures: Int = 0,
+    /** Usual time the models need per picture, and how many results there are per second. */
+    val modelMs: Long? = null,
+    val resultsPerSecond: Float = 0f,
+    val ageLimitMs: Long = 0,
+    val tooSlow: Boolean = false,
+    val gemmaRestarts: Int = 0,
 )
 
 /** State shared by the service and the screens. Lives as long as the process. */
@@ -77,6 +83,10 @@ class EpicSession private constructor(context: Context) {
         }
     }
 
+    /** True while a fire sequence runs, whoever started it. */
+    @Volatile var firing = false
+        private set
+
     private var lastLineMs = 0L
 
     /** One line a second is enough to see afterwards why a moment did or did not fire. */
@@ -99,7 +109,8 @@ class EpicSession private constructor(context: Context) {
     /** Sends a real trigger and logs how it went. */
     suspend fun fire(score: Float, parts: Map<Signal, Float>): Outcome {
         val now = System.currentTimeMillis()
-        val result = remote.fire((config.value ?: EpicConfig()).fire)
+        firing = true
+        val result = try { remote.fire((config.value ?: EpicConfig()).fire) } finally { firing = false }
         val shot = result as? FireResult.Shot
         val outcome = result.toOutcome()
         log.add(TriggerRecord(now, score, parts, outcome, shot?.focusMs, shot?.shutterMs))

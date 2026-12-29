@@ -24,10 +24,14 @@ enum class Amount(val trigger: TriggerConfig) {
 
 enum class TriggerState { WARMUP, ARMED, COOLDOWN, WAITING_FOR_LOW }
 
-data class Decision(val smoothed: Float, val projected: Float, val fire: Boolean, val state: TriggerState)
+data class Decision(
+    val smoothed: Float, val projected: Float, val fire: Boolean, val state: TriggerState,
+    /** The moment is good enough, whether or not a photo is possible now. */
+    val wanted: Boolean = fire,
+)
 
-/** Decides when to fire: smoothing, lead-time projection, hysteresis and cooldown. Only [missed] may come from another thread. */
-class TriggerPolicy(private val config: TriggerConfig) {
+/** Decides when to fire: smoothing, lead-time projection, hysteresis and cooldown. Not thread safe. */
+class TriggerPolicy(private var config: TriggerConfig) {
     private val window = ArrayDeque<Pair<Long, Float>>()
     private val trend = ArrayDeque<Pair<Long, Float>>()
     private var startMs: Long? = null
@@ -35,50 +39,51 @@ class TriggerPolicy(private val config: TriggerConfig) {
     private var armed = true
     private var lowSinceMs: Long? = null
     private var retried = false
-    @Volatile private var missed = false
+    private var interruptions = 0
+
+    /** Changes the rules but keeps what happened so far, above all the pause. */
+    fun configure(new: TriggerConfig) { config = new }
 
     /** The last trigger gave no photo. It may try once more while the moment lasts. */
-    fun missed() { missed = true }
-
-    fun reset() {
-        window.clear()
-        trend.clear()
-        startMs = null
-        lastFireMs = null
-        armed = true
-        lowSinceMs = null
-        retried = false
-        missed = false
+    fun missed() {
+        if (retried) return
+        retried = true
+        again()
     }
 
-    fun onScore(timeMs: Long, score: Float): Decision {
+    /** The connection failed, which says nothing about the moment. Limited, so that it cannot go on forever. */
+    fun interrupted() {
+        if (interruptions >= MAX_INTERRUPTIONS) return
+        interruptions++
+        again()
+    }
+
+    private fun again() {
+        armed = true
+        lastFireMs = null
+    }
+
+    private fun newMoment() {
+        armed = true
+        retried = false
+        interruptions = 0
+    }
+
+    /** With [canFire] false nothing is used up: neither the moment nor the pause. */
+    fun onScore(timeMs: Long, score: Float, canFire: Boolean = true): Decision {
         val start = startMs ?: timeMs.also { startMs = it }
         window.push(timeMs, score, config.smoothingMs)
         val smoothed = window.map { it.second }.average().toFloat()
         trend.push(timeMs, smoothed, TREND_MS)
         val projected = (smoothed + maxOf(0f, slopePerMs()) * config.leadMs).coerceIn(0f, 1f)
 
-        if (missed) {
-            missed = false
-            if (!retried) {
-                retried = true
-                armed = true
-                lastFireMs = null
-            }
-        }
         if (smoothed <= minOf(config.lowThreshold, config.highThreshold)) {
             val since = lowSinceMs ?: timeMs.also { lowSinceMs = it }
-            if (timeMs - since >= config.rearmMs) {
-                armed = true
-                retried = false
-            }
+            if (timeMs - since >= config.rearmMs) newMoment()
         } else {
             lowSinceMs = null
         }
-        if (config.repeatMs > 0 && lastFireMs?.let { timeMs - it >= config.repeatMs } == true) {
-            armed = true
-            retried = false
-        }
+        if (config.repeatMs > 0 && lastFireMs?.let { timeMs - it >= config.repeatMs } == true) newMoment()
 
         val coolingDown = lastFireMs?.let { timeMs - it < config.cooldownMs } ?: false
         val state = when {
@@ -87,14 +92,15 @@ class TriggerPolicy(private val config: TriggerConfig) {
             !armed -> TriggerState.WAITING_FOR_LOW
             else -> TriggerState.ARMED
         }
-        val fire = state == TriggerState.ARMED && projected >= config.highThreshold &&
+        val wanted = state == TriggerState.ARMED && projected >= config.highThreshold &&
             // The trend may be ahead, but it must not fire on a moment that is already over.
             score >= config.highThreshold * MIN_NOW
+        val fire = wanted && canFire
         if (fire) {
             armed = false
             lastFireMs = timeMs
         }
-        return Decision(smoothed, projected, fire, state)
+        return Decision(smoothed, projected, fire, state, wanted)
     }
 
     /** Least-squares slope of the smoothed score. */
@@ -121,5 +127,6 @@ class TriggerPolicy(private val config: TriggerConfig) {
     private companion object {
         const val TREND_MS = 400L
         const val MIN_NOW = 0.8f
+        const val MAX_INTERRUPTIONS = 3
     }
 }

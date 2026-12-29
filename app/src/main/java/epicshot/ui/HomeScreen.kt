@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import epicshot.core.detect.Signal
@@ -31,6 +32,7 @@ import epicshot.core.remote.RemoteStatus
 import epicshot.core.status.Fix
 import epicshot.core.trigger.Amount
 import epicshot.gemma.GemmaState
+import epicshot.service.EpicService
 import epicshot.service.EpicSession
 import epicshot.service.RunState
 import epicshot.service.label
@@ -71,6 +73,7 @@ fun HomeScreen(
     val running = state.run == RunState.RUNNING
     val c = config ?: return
     val paired = phone.paired
+    val context = LocalContext.current
     val gemma by session.gemma.collectAsStateWithLifecycle()
 
     Column(
@@ -206,6 +209,8 @@ fun HomeScreen(
                     })
                 }
                 if (useGemma && !phone.filesAllowed) Button(onAllowFiles) { Text("Allow file access") }
+                if (useGemma && (gemma as? GemmaState.Failed)?.againInMs == null && gemma is GemmaState.Failed)
+                    Button({ EpicService.connectGemma(context) }) { Text("Try again") }
             }
         }
 
@@ -225,7 +230,8 @@ private fun gemmaText(on: Boolean, phone: PhoneState, state: GemmaState): String
         is GemmaState.Ready -> "Running on the ${state.backend}. " +
             (state.lastAnswer?.let { "Last answer: $it, after %.1f s".format(state.tookMs / 1000f) } ?: "Waiting for someone in the picture.")
         GemmaState.Loading -> "Loading. This can take a minute, the fast detectors already work."
-        is GemmaState.Failed -> "Not working: ${state.reason}. The fast detectors go on."
+        is GemmaState.Failed -> "Not working: ${state.reason}. The fast detectors go on." +
+            (state.againInMs?.let { " It starts again in ${it / 1000} s." } ?: "")
         else -> "Shared file found. Also looks for good moments while the session runs."
     }
 }

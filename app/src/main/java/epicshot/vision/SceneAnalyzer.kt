@@ -14,6 +14,7 @@ import epicshot.core.detect.PoseScorer
 import epicshot.core.detect.Signal
 import epicshot.core.detect.faceSignal
 import epicshot.core.taste.Look
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -21,6 +22,8 @@ import kotlin.math.abs
 /** Turns upright pictures into signals. Used from a single thread. */
 class SceneReader(private val context: Context) : AutoCloseable {
     class Reading(
+        /** When the picture was taken. */
+        val timeMs: Long,
         val signals: Map<Signal, Float>,
         val seen: String,
         val facesOutside: Int = 0,
@@ -83,7 +86,7 @@ class SceneReader(private val context: Context) : AutoCloseable {
         val names = found.groupingBy { it.name }.eachCount().toMutableMap()
         if (allFaces.isNotEmpty()) names["face"] = allFaces.size
         return Reading(
-            signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name },
+            timeMs, signals, names.entries.joinToString { (name, n) -> if (n > 1) "$n × $name" else name },
             allFaces.size - sonyFaces.size,
             allFaces.joinToString(" | ") { (if (it in sonyFaces) "" else "(outside) ") + it.shape },
             view, look,
@@ -129,11 +132,10 @@ class SceneAnalyzer(
     private val busy = AtomicBoolean(false)
     private val reader = SceneReader(context)
 
-    private class Result(val timeMs: Long, val reading: SceneReader.Reading)
-    @Volatile private var result: Result? = null
 
-    /** What the models recognised last, for the live screen. */
-    val reading: SceneReader.Reading? get() = result?.reading
+    /** What the models recognised last. */
+    @Volatile var reading: SceneReader.Reading? = null
+        private set
 
     /** Call from the analysis thread. The image may be closed as soon as this returns. */
     fun offer(image: ImageProxy, timeMs: Long) {
@@ -147,8 +149,8 @@ class SceneAnalyzer(
                     val upright = picture.upright(degrees)
                     val frame = sonyFrame
                     val reading = reader.read(upright, timeMs, wanted, frame)
+                    this.reading = reading
                     onPicture(reading)
-                    result = Result(timeMs, reading)
                 } finally {
                     busy.set(false)
                 }
@@ -159,19 +161,12 @@ class SceneAnalyzer(
         }
     }
 
-    fun isFresh(nowMs: Long) = result?.let { nowMs - it.timeMs <= MAX_AGE_MS } == true
-
-    /** Results that are recent enough. A subject that is not in view has no entry. */
-    fun latest(nowMs: Long): Map<Signal, Float> =
-        result?.takeIf { nowMs - it.timeMs <= MAX_AGE_MS }?.reading?.signals?.filterKeys { it in enabled }.orEmpty()
-
     override fun close() {
         executor.execute { reader.close() }
         executor.shutdown()
     }
 
     private companion object {
-        const val MAX_AGE_MS = 700L
         val MODEL_SIGNALS = setOf(Signal.FACE, Signal.POSE, Signal.OBJECT, Signal.PET, Signal.PEOPLE, Signal.FUNNY, Signal.GEMMA)
     }
 }
@@ -185,3 +180,10 @@ fun Bitmap.part(area: Box): Bitmap {
 fun Bitmap.upright(degrees: Int): Bitmap =
     if (degrees == 0) this
     else Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
+
+/** Scaled down so that no side is longer than [maxSide]. */
+fun Bitmap.toJpeg(maxSide: Int, quality: Int): ByteArray {
+    val scale = minOf(1f, maxSide.toFloat() / maxOf(width, height))
+    val small = if (scale == 1f) this else Bitmap.createScaledBitmap(this, maxOf(1, (width * scale).toInt()), maxOf(1, (height * scale).toInt()), true)
+    return ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+}
