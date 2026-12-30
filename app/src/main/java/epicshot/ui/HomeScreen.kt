@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import epicshot.core.decide.Foresight
+import epicshot.core.decide.Outlook
 import epicshot.core.detect.Signal
 import epicshot.core.remote.RemoteStatus
 import epicshot.core.status.Fix
@@ -220,6 +222,30 @@ fun HomeScreen(
                 Switch(c.focusInAdvance, { on -> session.scope.launch { session.settings.save(c.copy(focusInAdvance = on)) } })
             }
         }
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Fire early", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "The app learns how good moments build up and fires before they are there, as the Sony needs about a second. " + aheadText(state.outlook, c.early),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(c.early, { on -> session.scope.launch { session.settings.save(c.copy(early = on)) } })
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Phone photos in full quality", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "The phone takes its own photos of each moment. Choose the good ones on Photos and save them to your gallery. The newest 100 moments are kept, up to about 1 GB.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(c.phonePhotos, { on -> session.scope.launch { session.settings.save(c.copy(phonePhotos = on)) } })
+            }
+        }
         Choice(
             "Phone camera", c.frontCamera, "Front", "Back",
             if (running && state.frontCamera != null && state.frontCamera != c.frontCamera) "Not available on this phone, using the other one"
@@ -252,6 +278,13 @@ fun HomeScreen(
         }
         DiagnosticsButtons(session)
     }
+}
+
+fun aheadText(outlook: Outlook, on: Boolean): String = when {
+    outlook.announced < Foresight.NEEDED ->
+        "Still learning, also in a dry run: it foresaw ${outlook.announced} moments of ${Foresight.NEEDED} it needs, and ${outlook.right} came true."
+    !outlook.trusted -> "It was right only ${outlook.right} of ${outlook.announced} times, so it waits for the moment as before."
+    else -> "It was right ${outlook.right} of the last ${outlook.announced} times" + if (on) ", so it fires early now." else "."
 }
 
 private fun gemmaText(on: Boolean, phone: PhoneState, state: GemmaState): String = when {

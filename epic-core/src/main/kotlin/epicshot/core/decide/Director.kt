@@ -19,6 +19,8 @@ data class DirectorConfig(
     val active: Set<Signal>,
     /** Nice poses and views count without a smile. */
     val nice: Boolean = false,
+    /** Fire before the moment when [Foresight] can be trusted. */
+    val early: Boolean = false,
 )
 
 /** What the models found in one picture. */
@@ -31,6 +33,8 @@ class Observation(
     val pet: Box? = null,
     /** A person or a pet is in the Sony's view. */
     val subject: Boolean = false,
+    /** Smile, funny, eyes open and facing of the main person. */
+    val face: List<Float> = emptyList(),
 )
 
 class Step(
@@ -43,6 +47,8 @@ class Step(
     val reportNotReady: Boolean = false,
     /** The Sony should hold its focus. */
     val holdFocus: Boolean = false,
+    /** Fired before the moment was there. */
+    val early: Boolean = false,
 )
 
 /**
@@ -50,7 +56,7 @@ class Step(
  * carries out what it says. It lives as long as a session, so changed settings do not make it
  * forget the pause or the last shot. Safe to use from several threads.
  */
-class Director(config: DirectorConfig) {
+class Director(config: DirectorConfig, private val foresight: Foresight = Foresight()) {
     val pace = ModelPace()
     private var config = config
     private val policy = TriggerPolicy(config.trigger)
@@ -76,12 +82,21 @@ class Director(config: DirectorConfig) {
         policy.configure(new.trigger)
     }
 
-    /** A result of the models. [nowMs] is when it was ready. */
-    @Synchronized fun onObservation(seen: Observation, nowMs: Long, taste: Taste) {
+    /** A result of the models. [nowMs] is when it was ready. [learn] is false when the picture says nothing about usual scenes. */
+    @Synchronized fun onObservation(seen: Observation, nowMs: Long, taste: Taste, learn: Boolean = true) {
         pace.add(seen.timeMs, nowMs)
         latest = seen
         tasteScore = seen.look?.let(taste::score)
         compare(seen)
+        if (!learn) return foresight.forgetScene()
+        // Not lowered after a photo, as a smile builds up the same way then.
+        val brake = tasteScore?.let(Taste::brake) ?: 1f
+        foresight.onSeen(
+            seen.timeMs, seen.signals.filterKeys { it in config.active }.mapValues { (s, v) -> v * if (s == Signal.FACE) maxOf(brake, Taste.LEAST_SMILE) else brake },
+            seen.subject, config.trigger.highThreshold,
+            // Smile, funny, eyes and direction of the main face, then the taste.
+            List(4) { seen.face.getOrElse(it) { 0f } } + ((tasteScore ?: 0.5f) - 0.5f),
+        )
     }
 
     /**
@@ -128,25 +143,27 @@ class Director(config: DirectorConfig) {
     /**
      * Call for every frame. [ready] says whether the Sony would obey, always true in a dry run.
      * [busy] is true while someone else uses it, such as a test shot. [gemma] is its recent answer as a signal.
-     * [mayHoldFocus] is false when that is switched off or not a good idea now.
+     * [mayHoldFocus] is false when that is switched off or not a good idea now. [mayPrepare] allows it only shortly before an expected moment.
      */
     @Synchronized fun onFrame(
         nowMs: Long, ready: Boolean, busy: Boolean = false, gemma: Float? = null, mayHoldFocus: Boolean = false,
+        mayPrepare: Boolean = false,
     ): Step {
         val seen = latest?.takeIf { nowMs - it.timeMs <= pace.ageLimitMs }
         // Not touched during a sequence, which needs the held button and releases it itself.
-        if (!firing) holdFocus = focusWish.update(nowMs, mayHoldFocus, seen?.subject == true, last.decision.state == TriggerState.ARMED)
+        if (!firing) holdFocus = focusWish.update(nowMs, mayHoldFocus || mayPrepare && config.early && foresight.shouldPrepare(nowMs), seen?.subject == true, last.decision.state == TriggerState.ARMED)
         // While the models lag behind there is no news. Taking that for "nobody smiles" would end the moment.
         if (seen == null)
             return Step(last.signals, last.score, last.decision.copy(fire = false), fire = false, holdFocus = holdFocus).also { last = it }
 
         val signals = judged(seen.signals.filterKeys { it in config.active }, gemma)
         val score = bestOf(signals)
-        val decision = policy.onScore(nowMs, score.total, canFire = ready && !busy && !firing)
+        val expected = config.early && seen.subject && foresight.shouldFire(nowMs)
+        val decision = policy.onScore(nowMs, score.total, canFire = ready && !busy && !firing, expected)
         if (decision.fire) firing = true
         val missed = decision.wanted && !ready && !firing && reportedNotReadyMs.let { it == null || nowMs - it >= NOT_READY_EVERY_MS }
         if (missed) reportedNotReadyMs = nowMs
-        return Step(signals, score, decision, decision.fire, missed, holdFocus).also { last = it }
+        return Step(signals, score, decision, decision.fire, missed, holdFocus, early = decision.fire && score.total < config.trigger.highThreshold && expected).also { last = it }
     }
 
     /**

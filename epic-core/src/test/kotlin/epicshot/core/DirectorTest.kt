@@ -2,6 +2,7 @@ package epicshot.core
 
 import epicshot.core.decide.Director
 import epicshot.core.decide.DirectorConfig
+import epicshot.core.decide.Foresight
 import epicshot.core.decide.Observation
 import epicshot.core.decide.Recent
 import epicshot.core.decide.Step
@@ -24,10 +25,10 @@ fun directorConfig(trigger: TriggerConfig = Amount.NORMAL.trigger) = DirectorCon
 
 /** Runs a session at 10 frames per second with a pretend clock. */
 class Session(config: DirectorConfig = directorConfig(), private val modelMs: Long = 100, private val taste: Taste = Taste(emptyList(), emptyList()),
-    private val mayHoldFocus: Boolean = false,
+    private val mayHoldFocus: Boolean = false, foresight: Foresight = Foresight(),
 ) {
     var holding = false
-    val director = Director(config)
+    val director = Director(config, foresight)
     var now = 0L
     var ready = true
     var gemma: Float? = null

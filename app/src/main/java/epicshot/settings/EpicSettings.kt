@@ -28,12 +28,16 @@ data class EpicConfig(
     val fire: FireOptions = FireOptions(),
     /** Keep the Sony focused while somebody is in view. */
     val focusInAdvance: Boolean = false,
+    /** Fire before the moment, once the app has learned how moments build up. */
+    val early: Boolean = true,
+    /** Keep the phone's own photos in full quality too. */
+    val phonePhotos: Boolean = true,
     val disabled: Set<Signal> = OFF_AT_FIRST,
 ) {
     /** The signals that can fire. */
     val activeSignals: Set<Signal> get() = Signal.entries.filterTo(mutableSetOf()) { it !in disabled && (nice || it != Signal.TASTE) }
 
-    val director get() = DirectorConfig(trigger, activeSignals, nice)
+    val director get() = DirectorConfig(trigger, activeSignals, nice, early)
 
     companion object {
         /** How long the shutter is held for "Burst". Start value. */
@@ -95,6 +99,8 @@ class EpicSettings(context: Context) {
                 holdMs = p[HOLD] ?: d.fire.holdMs,
             ),
             focusInAdvance = p[FOCUS_IN_ADVANCE] ?: d.focusInAdvance,
+            early = p[EARLY] ?: d.early,
+            phonePhotos = p[PHONE_PHOTOS] ?: d.phonePhotos,
             disabled = Signal.entries.filterTo(mutableSetOf()) { !(p[enabledKey(it)] ?: (it !in d.disabled)) },
         )
     }
@@ -116,6 +122,8 @@ class EpicSettings(context: Context) {
             p[FOCUS_TIMEOUT] = c.fire.focusTimeoutMs
             p[HOLD] = c.fire.holdMs
             p[FOCUS_IN_ADVANCE] = c.focusInAdvance
+            p[EARLY] = c.early
+            p[PHONE_PHOTOS] = c.phonePhotos
             Signal.entries.forEach { p[enabledKey(it)] = it !in c.disabled }
         }
     }
@@ -137,6 +145,8 @@ class EpicSettings(context: Context) {
         val REPEAT = longPreferencesKey("repeat_ms")
         val FOCUS_TIMEOUT = longPreferencesKey("focus_timeout_ms")
         val HOLD = longPreferencesKey("hold_ms")
+        val EARLY = booleanPreferencesKey("early")
+        val PHONE_PHOTOS = booleanPreferencesKey("phone_photos")
         val FOCUS_IN_ADVANCE = booleanPreferencesKey("focus_in_advance")
     }
 }

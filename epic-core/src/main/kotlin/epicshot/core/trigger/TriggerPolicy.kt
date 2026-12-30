@@ -71,8 +71,8 @@ class TriggerPolicy(private var config: TriggerConfig) {
         interruptions = 0
     }
 
-    /** With [canFire] false nothing is used up: neither the moment nor the pause. */
-    fun onScore(timeMs: Long, score: Float, canFire: Boolean = true): Decision {
+    /** With [canFire] false nothing is used up: neither the moment nor the pause. With [expected] it fires although the score is still low. */
+    fun onScore(timeMs: Long, score: Float, canFire: Boolean = true, expected: Boolean = false): Decision {
         val start = startMs ?: timeMs.also { startMs = it }
         window.push(timeMs, score, config.smoothingMs)
         val smoothed = window.map { it.second }.average().toFloat()
@@ -94,9 +94,9 @@ class TriggerPolicy(private var config: TriggerConfig) {
             !armed -> TriggerState.WAITING_FOR_LOW
             else -> TriggerState.ARMED
         }
-        val wanted = state == TriggerState.ARMED && projected >= config.highThreshold &&
+        val wanted = state == TriggerState.ARMED && (expected || projected >= config.highThreshold &&
             // The trend may be ahead, but it must not fire on a moment that is already over.
-            score >= maxOf(config.highThreshold * MIN_NOW, minOf(config.highThreshold, NO_LEAD_BELOW))
+            score >= maxOf(config.highThreshold * MIN_NOW, minOf(config.highThreshold, NO_LEAD_BELOW)))
         val fire = wanted && canFire
         if (fire) {
             armed = false

@@ -22,6 +22,11 @@
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
+    <!-- To know whether chosen pictures can be sent there -->
+    <queries>
+        <package android:name="com.davoyans.rawflow" />
+    </queries>
+
     <application
         android:dataExtractionRules="@xml/backup_rules"
         android:enableOnBackInvokedCallback="true"

@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.camera.core.Preview
 import epicshot.area.SonyArea
 import epicshot.core.area.AreaState
+import epicshot.core.decide.Foresight
+import epicshot.core.decide.Outlook
 import epicshot.core.detect.Signal
 import epicshot.core.log.Outcome
 import epicshot.core.log.TriggerRecord
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.staacks.alpharemote.BuildConfig
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -59,6 +62,7 @@ data class SessionState(
     val ageLimitMs: Long = 0,
     val tooSlow: Boolean = false,
     val gemmaRestarts: Int = 0,
+    val outlook: Outlook = Outlook(),
     /** How the search for the Sony's area stands. Null when the frame is set by hand. */
     val area: AreaState? = null,
     val scanning: Boolean = false,
@@ -75,7 +79,9 @@ class EpicSession private constructor(context: Context) {
     val remote: CameraRemote = SequencedCameraRemote(AlphaRemotePort(context, scope), SystemClock::elapsedRealtime)
     val log = TriggerLog(context, scope)
     val events = EventLog(context, scope)
-    val photos = PhotoStore(context, scope)
+    val foresight = Foresight()
+    val photos = PhotoStore(context, scope, foresight)
+    private val foresightFile = File(context.noBackupFilesDir, "foresight.txt")
     val area = SonyArea(context, scope)
     val gemma = MutableStateFlow<GemmaState>(GemmaState.Off)
 
@@ -87,12 +93,26 @@ class EpicSession private constructor(context: Context) {
     val previewSurface = MutableStateFlow<Preview.SurfaceProvider?>(null)
 
     init {
+        if (foresightFile.exists()) runCatching { foresight.load(foresightFile.readText()) }
+        state.update { it.copy(outlook = foresight.outlook) }
         events.add("App started, version ${BuildConfig.VERSION_NAME}")
         scope.launch { remote.status.collect { events.add("Sony: ${it.label()}") } }
         scope.launch { config.filterNotNull().collect { events.add("Settings: $it") } }
         scope.launch {
             log.added.collect { events.add("Trigger: ${it.outcome} score=${it.score} by ${it.firedBy}") }
         }
+    }
+
+    /** Keeps what was learned about how moments build up. */
+    fun saveForesight() {
+        val text = foresight.save()
+        scope.launch(Dispatchers.IO) { runCatching { foresightFile.writeText(text) } }
+    }
+
+    suspend fun forgetAll() {
+        photos.deleteAll()
+        state.update { it.copy(outlook = foresight.outlook) }
+        saveForesight()
     }
 
     fun useWholePicture() {

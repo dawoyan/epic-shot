@@ -49,6 +49,26 @@ class PhotoTest {
         assertFalse(back.copy(result = Outcome.NO_FOCUS).firedIsMissing)
     }
 
+    @Test fun galleryAndLookingAheadAreKept() {
+        val back = photoFromJson(1, Photo(1, "Smile", 1, look, saved = mapOf(Kind.FIRED to "content://media/7"), before = floatArrayOf(1f, -0.5f), early = true,
+            candidates = listOf(Candidate(null, look, floatArrayOf(2f)))).toJson())!!
+        assertEquals(mapOf(Kind.FIRED to "content://media/7"), back.saved)
+        assertArrayEquals(floatArrayOf(1f, -0.5f), back.before, 0f)
+        assertTrue(back.early)
+        assertArrayEquals(floatArrayOf(2f), back.candidates[0].before, 0f)
+        assertFalse("liked", back.regretted)
+        assertTrue(back.copy(rating = -1).regretted)
+        assertTrue("fired too soon", back.copy(rating = -1, dislike = DislikeReason.WRONG_TIMING).regretted)
+        assertFalse(back.copy(rating = -1, dislike = DislikeReason.BAD_PICTURE).regretted)
+        assertFalse(back.copy(rating = -1, early = false).regretted)
+    }
+
+    @Test fun shotsAreThePicturesThatAreLeft() {
+        val photo = Photo(1, "Smile", picture = File("a"), fired = File("b"), fullFired = File("c"))
+        assertEquals(listOf(Kind.DECIDED to File("a"), Kind.FIRED to File("c")), photo.shots.map { it.kind to it.best })
+        assertEquals(emptyList<Shot>(), photo.withoutPictures().shots)
+    }
+
     @Test fun damagedFilesAreSkipped() = assertNull(photoFromJson(1, "{"))
 
     @Test fun dislikeReasonsDecideWhatTeaches() {

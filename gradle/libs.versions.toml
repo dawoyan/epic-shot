@@ -17,6 +17,7 @@ org-jetbrains-kotlin-android = "2.4.20"
 
 composeBom = "2026.09.00"
 camerax = "1.7.0"
+exifinterface = "1.4.2"
 activityCompose = "1.13.1"
 lifecycle = "2.11.1"
 coroutines = "1.11.0"
@@ -32,6 +33,7 @@ lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.r
 lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
 camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }

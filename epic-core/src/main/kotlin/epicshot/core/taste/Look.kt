@@ -44,6 +44,8 @@ class Look(val scene: FloatArray, val pose: FloatArray?) {
     companion object {
         private const val UNRELATED = 0.4f
         private const val POSE_WIDTH = 0.2f
+        /** Where smile, funny, eyes open and facing are in [pose]: behind seven points with two values each. */
+        const val FACE_AT = 14
 
         /** Null when neither a face nor a body was found. Positions are within [frame], the Sony's view. */
         fun pose(body: Body?, face: FaceReading?, facing: Float, faceX: Float, faceY: Float, frame: Box, aspect: Float): FloatArray? {

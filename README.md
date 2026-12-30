@@ -4,7 +4,7 @@ An Android app that watches a scene with the phone camera and fires a Sony α7 I
 
 Built on [α-Remote](https://github.com/Staacks/alpharemote) 1.5 by Sebastian Staacks, which provides the pairing and the whole Bluetooth protocol. Its original README is in [README-alpharemote.md](README-alpharemote.md). GPLv3, see [LICENSE](LICENSE).
 
-**State of 0.7.0:** tested in an Android 14 emulator with pictures. 0.6.0 and 0.7.0 have not been tested with a real α7 III yet. With 0.4.0, pairing, Test shot and automatic shots worked on the real camera: 19 of 25 triggers gave a photo, the other 6 got no focus. What changed in 0.6.0 and what to test is in [docs/epic-shot-0.6.0-report.md](docs/epic-shot-0.6.0-report.md).
+**State of 0.8.0:** tested in an Android 14 emulator with pictures. 0.6.0 to 0.8.0 have not been tested with a real α7 III yet. With 0.4.0, pairing, Test shot and automatic shots worked on the real camera: 19 of 25 triggers gave a photo, the other 6 got no focus. What changed in 0.6.0 and what to test is in [docs/epic-shot-0.6.0-report.md](docs/epic-shot-0.6.0-report.md).
 
 ## What it shoots
 
@@ -73,6 +73,16 @@ When the phone is turned by more than 2 degrees, the app looks for the area agai
 - the phone was only slid sideways without turning.
 
 Phone and Sony should stand close together, looking the same way. Plain walls and repeating patterns do not give it enough to compare. Things close to the camera are shifted a little, because the two do not stand in the same spot. The scan stays on the phone and is not backed up. **Use whole picture** deletes it.
+
+### Firing early
+
+The Sony needs about a second from the command to the shutter. After each picture the app guesses whether the moment will be good one shutter delay later, waits, and learns from what really came. This works in a dry run too and needs no ratings. Likes and dislikes count on top: a disliked photo teaches that what led to it was not worth it.
+
+It is a small logistic regression over the detectors' scores and how they change (`Foresight` in `:epic-core`), not another AI model. It only fires early after it announced 20 moments and at least 75 % of the last ones came true, and stops when that is no longer so. Until then everything works as before. While it expects a moment, it also holds the Sony's focus. It cannot foresee what has no build-up, such as a sudden laugh. So far it was only tested with made-up smiles, where it fired about 0.4 s sooner.
+
+### The phone's own photos
+
+At each moment the phone takes two photos in full quality, one when it decides and one when the Sony fires. On **Photos**, tap a picture to look closely, select the good ones and press **Save to gallery**. They go to the album `Pictures/Auto-taken`, with "Auto-taken" in the file name and in the description. Saving also likes a photo that was not rated. **Send to RawFlow** does the same and opens them there. The full photos of the newest 100 moments are kept.
 
 ## Build
 

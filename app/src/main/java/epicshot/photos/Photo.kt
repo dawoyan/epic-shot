@@ -10,7 +10,15 @@ import java.nio.ByteBuffer
 import java.util.Base64
 
 /** One picture to choose from. */
-class Candidate(val file: File?, val look: Look?)
+class Candidate(val file: File?, val look: Look?, val before: FloatArray? = null)
+
+enum class Kind { DECIDED, FIRED }
+
+/** One picture that can be looked at closely and stored in the gallery. */
+class Shot(val kind: Kind, val small: File?, val full: File?) {
+    /** The best there is. The small one only shows what the Sony sees. */
+    val best get() = full ?: small!!
+}
 
 data class Photo(
     /** The id of the trigger, also in its line of the trigger log. It is the time of the decision. */
@@ -34,7 +42,23 @@ data class Photo(
     val candidates: List<Candidate> = emptyList(),
     /** For the diagnostics: what the trigger thought of a wanted moment. */
     val note: String = "",
+    /** The same two in the phone's full quality. Only the newest ones are kept. */
+    val full: File? = null,
+    val fullFired: File? = null,
+    /** Where they are in the gallery. */
+    val saved: Map<Kind, String> = emptyMap(),
+    /** The scene one shutter delay before the picture, for looking ahead. */
+    val before: FloatArray? = null,
+    /** Fired before the moment was there. */
+    val early: Boolean = false,
 ) {
+    val shots get() = listOf(Shot(Kind.DECIDED, picture, full), Shot(Kind.FIRED, fired, fullFired)).filter { it.small != null || it.full != null }
+
+    fun withoutPictures() = copy(picture = null, fired = null, full = null, fullFired = null)
+
+    /** An early photo that shows it was wrong to fire early. */
+    val regretted get() = early && rating < 0 && dislike != DislikeReason.BAD_PICTURE
+
     /** False when only what was learned from it is left. */
     val visible get() = picture != null || candidates.isNotEmpty()
 
@@ -63,7 +87,10 @@ internal fun Photo.toJson(): String = JSONObject().put("reason", reason).put("ra
     dislike?.let { put("dislike", it.name) }
     if (wanted) put("wanted", true)
     if (note.isNotEmpty()) put("note", note)
-    if (candidates.isNotEmpty()) put("candidates", JSONArray(candidates.map { JSONObject().putLook(it.look) }))
+    if (candidates.isNotEmpty()) put("candidates", JSONArray(candidates.map { c -> JSONObject().putLook(c.look).apply { c.before?.let { put("before", it.encode()) } } }))
+    if (saved.isNotEmpty()) put("saved", JSONObject(saved.mapKeys { it.key.name }))
+    before?.let { put("before", it.encode()) }
+    if (early) put("early", true)
 }.toString()
 
 private fun JSONObject.putLook(look: Look?): JSONObject = apply {
@@ -73,6 +100,8 @@ private fun JSONObject.putLook(look: Look?): JSONObject = apply {
 
 private fun JSONObject.look(): Look? =
     optString("scene").ifEmpty { null }?.let { Look(it.decode(), optString("pose").ifEmpty { null }?.decode()) }
+
+private fun JSONObject.before(): FloatArray? = optString("before").ifEmpty { null }?.decode()
 
 /** Null when the text is damaged. The files are not part of it. */
 internal fun photoFromJson(id: Long, text: String): Photo? = runCatching {
@@ -84,7 +113,10 @@ internal fun photoFromJson(id: Long, text: String): Photo? = runCatching {
         dislike = DislikeReason.entries.firstOrNull { it.name == json.optString("dislike") },
         wanted = json.optBoolean("wanted"),
         note = json.optString("note"),
-        candidates = json.optJSONArray("candidates")?.let { all -> List(all.length()) { Candidate(null, all.getJSONObject(it).look()) } }.orEmpty(),
+        candidates = json.optJSONArray("candidates")?.let { all -> List(all.length()) { Candidate(null, all.getJSONObject(it).look(), all.getJSONObject(it).before()) } }.orEmpty(),
+        saved = json.optJSONObject("saved")?.let { s -> Kind.entries.filter { s.has(it.name) }.associateWith { s.getString(it.name) } }.orEmpty(),
+        before = json.before(),
+        early = json.optBoolean("early"),
     )
 }.getOrNull()
 

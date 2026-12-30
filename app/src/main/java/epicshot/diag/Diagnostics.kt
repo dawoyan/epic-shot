@@ -52,6 +52,12 @@ object Diagnostics {
                     "Taste agreement: ${session.photos.taste.agreement()?.let { "${it.same} of ${it.of}" } ?: "fewer than ${Taste.MIN_FOR_AGREEMENT} ratings"}, " +
                     "dislike reasons: ${session.photos.photos.value.filter { it.rating < 0 }.groupingBy { it.dislike }.eachCount()}"
             }
+            section("Looking ahead") {
+                val early = session.photos.photos.value.filter { it.early }
+                "${state.outlook}, shutter delay ${session.foresight.delayMs} ms\n" +
+                    "Early photos: ${early.size}, ratings ${early.groupingBy { it.rating }.eachCount()}\n" +
+                    "Phone photos in full quality: ${session.photos.photos.value.sumOf { p -> p.shots.count { it.full != null } }}, in the gallery: ${session.photos.photos.value.sumOf { it.saved.size }}"
+            }
             section("I wanted this") {
                 session.photos.photos.value.filter { it.wanted }.take(20)
                     .joinToString("\n") { "${Instant.ofEpochMilli(it.id)} ${if (it.candidates.isEmpty()) "chosen" else "not chosen yet"}. ${it.note}" }.ifEmpty { "none" }

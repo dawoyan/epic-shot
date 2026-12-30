@@ -24,6 +24,7 @@ import android.view.Surface
 import android.widget.Toast
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -41,6 +42,9 @@ import epicshot.core.decide.Observation
 import epicshot.core.decide.Recent
 import epicshot.core.decide.Step
 import epicshot.core.decide.USUAL_SHUTTER_MS
+import epicshot.core.log.medianShutterMs
+import epicshot.core.taste.Look
+import epicshot.photos.Kind
 import epicshot.core.decide.freshest
 import epicshot.area.toGray
 import epicshot.core.area.AreaFinder
@@ -83,6 +87,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.staacks.alpharemote.R
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -103,6 +108,8 @@ class EpicService : LifecycleService() {
     private var sceneAnalyzer: SceneAnalyzer? = null
     private var runJob: Job? = null
     private val judge by lazy { GemmaJudge(this, session.gemma, session.events::add) }
+
+    private val fullPhotos by lazy { FullPhotos(this, analysisExecutor) }
 
     @Volatile private var pipeline: Pipeline? = null
     @Volatile private var lastFrameMs = 0L
@@ -182,7 +189,7 @@ class EpicService : LifecycleService() {
                     val scene = sceneAnalyzer ?: SceneAnalyzer(this@EpicService, ::needsLook, ::onPicture).also { sceneAnalyzer = it; session.modelTimes = it.times }
                     scene.enabled = config.activeSignals
                     updateFrame()
-                    val director = director?.apply { configure(config.director) } ?: Director(config.director).also { director = it }
+                    val director = director?.apply { configure(config.director) } ?: Director(config.director, session.foresight).also { director = it }
                     // Not only with the next frame, which may never come.
                     if (!mayHoldFocus(config)) focusWanted.value = false
                     pipeline = Pipeline(config, scene, director)
@@ -200,6 +207,13 @@ class EpicService : LifecycleService() {
                 }
             }
             launch { watchCamera() }
+            launch {
+                session.log.records.collect { records ->
+                    val held = session.config.value?.focusInAdvance == true
+                    session.foresight.delayMs = (medianShutterMs(records, held) ?: medianShutterMs(records, !held) ?: USUAL_SHUTTER_MS).coerceIn(300, 2000)
+                }
+            }
+            launch { while (true) { delay(60_000); session.saveForesight() } }
             launch { watchArea() }
             focusWanted.value = false
             launch { keepFocus(session.remote, focusWanted) }
@@ -208,14 +222,17 @@ class EpicService : LifecycleService() {
                     if (on) judge.connect() else judge.disconnect()
                 }
             }
-            combine(session.config.filterNotNull(), session.area.scanning) { c, scanning -> scanning to c.frontCamera }
+            combine(session.config.filterNotNull(), session.area.scanning) { c, scanning -> Triple(scanning, c.frontCamera, c.phonePhotos) }
                 .distinctUntilChanged().collect { bindCamera() }
         }
     }
 
     private fun stop() {
         runJob?.cancel()
+        if (runJob != null) session.saveForesight()
         runJob = null
+        fullPhotos.camera = null
+        session.foresight.forgetScene()
         orientationListener.disable()
         judge.disconnect()
         provider?.unbindAll()
@@ -238,16 +255,19 @@ class EpicService : LifecycleService() {
     private fun onPicture(reading: SceneReader.Reading) {
         val director = director ?: return
         val now = SystemClock.elapsedRealtime()
-        director.onObservation(Observation(reading.timeMs, reading.signals, reading.look, reading.pet, reading.subject), now, session.photos.taste)
+        director.onObservation(
+            Observation(reading.timeMs, reading.signals, reading.look, reading.pet, reading.subject, reading.pose?.drop(Look.FACE_AT)?.take(4).orEmpty()),
+            now, session.photos.taste, learn = !areaUnknown())
         val pace = director.pace
         session.state.update {
             it.copy(
                 modelMs = pace.medianMs, resultsPerSecond = pace.perSecond(now), ageLimitMs = pace.ageLimitMs,
                 tooSlow = pace.tooSlow, gemmaRestarts = judge.restarts,
+                outlook = session.foresight.outlook,
             )
         }
         val view = reading.view ?: return
-        recent.offer(reading.timeMs) { Small(view.toJpeg(SMALL_SIDE, 80), reading.pose) }
+        recent.offer(reading.timeMs) { Small(view.toJpeg(SMALL_SIDE, 80), reading.pose, session.foresight.runUpTo(reading.timeMs)) }
         if (director.askGemma(reading.seen.isNotEmpty(), gemmaMayRun())) judge.offer(view, reading.look, pipeline?.config?.nice == true)
     }
 
@@ -325,7 +345,7 @@ class EpicService : LifecycleService() {
     /** Small pictures of the last seconds. They stay in memory unless the user asks for them. */
     private val recent = Recent<Small>()
 
-    private class Small(val jpeg: ByteArray, val pose: FloatArray?)
+    private class Small(val jpeg: ByteArray, val pose: FloatArray?, val before: FloatArray?)
 
     /** "I wanted this": keeps the last seconds to choose from. Never fires the Sony. */
     private fun want() {
@@ -360,7 +380,7 @@ class EpicService : LifecycleService() {
         session.scope.launch {
             val all = pictures.map { (_, small) ->
                 val view = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(small.jpeg, 0, small.jpeg.size) }
-                small.jpeg to scene?.lookOf(view, small.pose)
+                Triple(small.jpeg, scene?.lookOf(view, small.pose), small.before)
             }
             session.photos.addWanted(id, all, note)
         }
@@ -405,11 +425,21 @@ class EpicService : LifecycleService() {
             val wantFront = session.config.value?.frontCamera != false && !session.area.scanning.value
             val selector = if (wantFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
             val useFront = if (cameraProvider.hasCamera(selector)) wantFront else !wantFront
-            cameraProvider.bindToLifecycle(
-                this,
-                if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA,
-                newPreview, newAnalysis,
-            )
+            val camera = if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+            val capture = if (session.config.value?.phonePhotos == false || session.area.scanning.value) null else ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(95).setFlashMode(ImageCapture.FLASH_MODE_OFF)
+                .setTargetRotation(newAnalysis.targetRotation).build()
+            try {
+                cameraProvider.bindToLifecycle(this, camera, *listOfNotNull(newPreview, newAnalysis, capture).toTypedArray())
+                fullPhotos.camera = capture
+            } catch (e: IllegalArgumentException) {
+                // Watching matters more than the phone's own photos.
+                if (capture == null) throw e
+                session.events.add("Phone camera: no full photos on this phone, $e")
+                fullPhotos.camera = null
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(this, camera, newPreview, newAnalysis)
+            }
             session.state.update { it.copy(frontCamera = useFront) }
             preview = newPreview
             analysis = newAnalysis
@@ -444,9 +474,11 @@ class EpicService : LifecycleService() {
     /** Whether the Sony should hold its focus now. */
     private val focusWanted = MutableStateFlow(false)
 
-    private fun mayHoldFocus(config: EpicConfig): Boolean {
+    private fun mayHoldFocus(config: EpicConfig) = config.focusInAdvance && maySpendBattery(config)
+
+    private fun maySpendBattery(config: EpicConfig): Boolean {
         val state = session.state.value
-        return config.focusInAdvance && !config.dryRun && state.thermalStatus < 2 && !state.batteryLow
+        return !config.dryRun && state.thermalStatus < 2 && !state.batteryLow
     }
 
     /** Runs on the analysis thread. */
@@ -464,6 +496,7 @@ class EpicService : LifecycleService() {
             now, ready = dryRun || session.remote.status.value is RemoteStatus.Ready, busy = session.firing || areaUnknown(),
             gemma = judge.signal(now, reading?.look),
             mayHoldFocus = mayHoldFocus(current.config) && !areaUnknown(),
+            mayPrepare = maySpendBattery(current.config) && !areaUnknown(),
         )
         focusWanted.value = step.holdFocus
         session.addSample(
@@ -477,22 +510,32 @@ class EpicService : LifecycleService() {
     private fun fire(current: Pipeline, step: Step, reading: SceneReader.Reading?) {
         val id = session.newTriggerId()
         val parts = step.score.parts
+        val full = fullPhoto()
+        val now = SystemClock.elapsedRealtime()
+        val before = session.foresight.runUpTo(if (step.early) now + session.foresight.delayMs else now)
+        if (step.early) session.events.add("Fired early, chance ${session.foresight.outlook.chance}")
         val look = session.scope.async { reading?.let { current.scene.lookOf(it) } }
         val added = reading?.view?.let { view ->
-            session.scope.launch { session.photos.add(id, view, parts.keys.joinToString { it.label() }, look.await()) }
+            session.scope.launch { session.photos.add(id, view, parts.keys.joinToString { it.label() }, look.await(), before, step.early) }
         }
         val dryRun = current.config.dryRun
         session.scope.launch {
             var outcome = Outcome.BUSY
             var fired: Deferred<SceneReader.Reading?>? = null
+            var firedFull: Deferred<File?>? = null
             try {
                 if (dryRun) {
                     outcome = Outcome.WOULD_TRIGGER
                     session.log.add(TriggerRecord(System.currentTimeMillis(), step.decision.projected, parts, outcome, id = id))
                     session.state.update { it.copy(triggers = it.triggers + 1) }
-                    fired = async { delay(USUAL_SHUTTER_MS); pictureOfNow(current.scene) }
+                    val wait = session.foresight.delayMs
+                    firedFull = async { delay(wait); fullPhoto().await() }
+                    fired = async { delay(wait); pictureOfNow(current.scene) }
                 } else {
-                    outcome = session.fire(step.decision.projected, parts, id) { fired = async { pictureOfNow(current.scene) } }
+                    outcome = session.fire(step.decision.projected, parts, id) {
+                        firedFull = fullPhoto()
+                        fired = async { pictureOfNow(current.scene) }
+                    }
                 }
             } finally {
                 focusWanted.value = false
@@ -503,8 +546,13 @@ class EpicService : LifecycleService() {
             val then = fired?.await()
             added?.join()
             session.photos.finish(id, outcome, then?.view, then?.let { current.scene.lookOf(it) })
+            // Only now, as the entry has to be there.
+            for ((kind, photo) in listOf(Kind.DECIDED to full, Kind.FIRED to firedFull))
+                photo?.await()?.let { if (added == null) it.delete() else session.photos.addFull(id, kind, it) }
         }
     }
+
+    private fun fullPhoto(): Deferred<File?> = session.scope.async { withTimeoutOrNull(FULL_PHOTO_MS) { fullPhotos.take() } }
 
     /** The phone's picture nearest to this moment. The models need a while for it, so the next one is awaited. */
     private suspend fun pictureOfNow(scene: SceneAnalyzer): SceneReader.Reading? {
@@ -526,6 +574,7 @@ class EpicService : LifecycleService() {
                     else -> Surface.ROTATION_0
                 }
                 analysis?.targetRotation = rotation
+                fullPhotos.camera?.targetRotation = rotation
                 if (session.state.value.turned != rotation) {
                     session.state.update { it.copy(turned = rotation) }
                     phoneMoved()
@@ -584,6 +633,7 @@ class EpicService : LifecycleService() {
         /** So that a face a few metres away still has enough detail. */
         private val ANALYSIS_SIZE = Size(1280, 960)
         private const val STALL_MS = 6000L
+        private const val FULL_PHOTO_MS = 5000L
         /** Sizes for the search. Finer pictures do not help it. */
         private const val SCREEN_WIDTH = 360
         private const val SCENE_WIDTH = 400

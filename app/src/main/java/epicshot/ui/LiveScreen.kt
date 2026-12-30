@@ -102,6 +102,13 @@ fun LiveScreen(session: EpicSession, phone: PhoneState, modifier: Modifier, onFi
                 ?: "Measuring the speed of this phone.",
             style = MaterialTheme.typography.bodySmall,
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val chance = state.outlook.chance
+            Text("Good moment soon", Modifier.width(130.dp))
+            LinearProgressIndicator({ chance ?: 0f }, Modifier.weight(1f))
+            Text(if (chance == null) "–" else "%.2f".format(chance), Modifier.padding(start = 8.dp).width(40.dp))
+        }
+        Text(aheadText(state.outlook, c.early), style = MaterialTheme.typography.bodySmall)
         Text("Sees: " + (last?.seen?.ifEmpty { null } ?: "nobody"))
         c.activeSignals.forEach { signal ->
             val present = last?.signals?.get(signal)
